@@ -14,4 +14,10 @@ export class Cdp {
   close(): void
 }
 // Conservative boundary for injected launch-failure tests; returned browser APIs remain opaque.
-export function launchHost(output: string, executable: string): Promise<unknown>
+export function launchHost(
+  output: string,
+  executable: string,
+  subjectScript?: string | null,
+  assertAdmission?: () => void,
+  signal?: AbortSignal | null,
+): Promise<unknown>

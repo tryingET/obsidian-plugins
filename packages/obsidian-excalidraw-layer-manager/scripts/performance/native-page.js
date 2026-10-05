@@ -119,13 +119,14 @@ export async function runNativeOperation(operation, index) {
   await b.frame() // Preregistered v2: phase-align input after a native rAF opportunity.
   const start = performance.now()
   b.effect = "indeterminate"
+  const inputFocus = document.hasFocus()
   let raw,
     lostFocus = false
   const onBlur = () => {
     lostFocus = true
   }
   try {
-    if (!document.hasFocus() || document.visibilityState !== "visible")
+    if (!inputFocus || document.visibilityState !== "visible")
       throw Error("native focused visible input required")
     window.addEventListener("blur", onBlur)
     const pending = action(),
@@ -233,11 +234,12 @@ export async function runNativeOperation(operation, index) {
       checks,
       inputPhase: "post-requestAnimationFrame",
       focus: {
-        input: true,
-        completion: true,
+        input: inputFocus,
+        completion: document.hasFocus(),
         blurObserved: lostFocus,
         visibility: document.visibilityState,
       },
+      lostFocus,
       timerQuantumMs: b.config.timerQuantumMs,
       counts: {
         scene: expectedScene.length,
@@ -283,6 +285,13 @@ export async function runNativeOperation(operation, index) {
       operation,
       index,
       error: String(error),
+      focus: {
+        input: inputFocus,
+        completion: document.hasFocus(),
+        blurObserved: lostFocus,
+        visibility: document.visibilityState,
+      },
+      lostFocus,
       elapsed: performance.now() - start,
       effect: b.effect,
       counts: {

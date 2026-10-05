@@ -1,10 +1,17 @@
 ---
-summary: "Review handoff for GPT-6 Pro to challenge and improve the Layer Manager X maintainer-feedback design through Must/Should/Could prioritization."
+summary: "Historical record of the September 6 GPT-6 Pro review questions and Must/Should/Could classification; not current execution instructions or live status."
 read_when:
-  - "You are reviewing the package-first response to upstream PR #2737 feedback."
-  - "You need the exact Must/Should/Could boundary before implementation or review."
-type: "handoff"
+  - "You are inspecting the original September 6 maintainer-feedback review questions as historical evidence."
+  - "You need the dated Must/Should/Could classification without treating it as a current implementation directive."
+type: "record"
 ---
+
+> **Historical record — execution authority retired on 2026-10-02.** The original questions,
+> commands, classification and verdicts below are preserved as dated evidence, not current
+> execution instructions or live status. Do not execute the archived prompts or commands
+> without separately established current AK scope and authorization. The historical AK
+> creation binding is unestablished; no later task is retrospectively credited with this
+> handoff. This classification does not claim that any historical blocker was resolved.
 
 # GPT-6 Pro review handoff — Layer Manager X
 

@@ -127,7 +127,18 @@ export class Cdp {
   }
 }
 
-export async function launchHost(output, executable) {
+export async function launchHost(
+  output,
+  executable,
+  subjectScript = null,
+  assertAdmission = () => {},
+  signal = null,
+) {
+  const assertActive = () => {
+    if (signal?.aborted) throw Error(`native launch aborted: ${String(signal.reason)}`)
+    assertAdmission()
+  }
+  assertActive()
   if (!process.env.TMPDIR || resolve(output).startsWith("/tmp/"))
     throw Error("home-backed TMPDIR required")
   // Caller must supply a newly created output directory, never a personal vault or profile.
@@ -150,6 +161,7 @@ export async function launchHost(output, executable) {
   for (const [name, expected] of Object.entries(dependencies.files)) {
     const response = await fetch(dependencies.baseUrl + name)
     if (!response.ok) throw Error(`pinned dependency download failed: ${response.status}`)
+    assertActive()
     const bytes = Buffer.from(await response.arrayBuffer())
     if (sha(bytes) !== expected) throw Error(`pinned dependency changed: ${name}`)
     await writeFile(join(pluginDestination, name), bytes)
@@ -170,18 +182,23 @@ export async function launchHost(output, executable) {
   })
   await mkdir(join(vault, "Excalidraw/Scripts"), { recursive: true })
   const scriptPath = join(vault, "Excalidraw/Scripts/LayerManager.md")
-  const bundle = await build({
-    entryPoints: [join(packageRoot, "src/main.ts")],
-    bundle: true,
-    write: false,
-    platform: "browser",
-    format: "iife",
-    target: ["es2022"],
-    legalComments: "none",
-    sourcemap: false,
-    charset: "utf8",
-  })
-  const script = bundle.outputFiles[0].text
+  // Comparison callers supply controller-built, separately frozen subject bytes.
+  // The historical default continues to build this package's source.
+  const script =
+    subjectScript ??
+    (
+      await build({
+        entryPoints: [join(packageRoot, "src/main.ts")],
+        bundle: true,
+        write: false,
+        platform: "browser",
+        format: "iife",
+        target: ["es2022"],
+        legalComments: "none",
+        sourcemap: false,
+        charset: "utf8",
+      })
+    ).outputFiles[0].text
   await writeFile(scriptPath, script)
   await json(join(profile, "obsidian.json"), {
     updateDisabled: true,
@@ -213,6 +230,7 @@ export async function launchHost(output, executable) {
       }
       await json(join(root, "host-cleanup.json"), receipt).catch(() => {})
       await log?.close().catch(() => {})
+      signal?.removeEventListener("abort", onAbort)
       if (
         ["stopped", "already-absent"].includes(receipt.status) &&
         (await readlink(tmpAlias).catch(() => null)) === root
@@ -220,9 +238,17 @@ export async function launchHost(output, executable) {
         await unlink(tmpAlias)
       return receipt
     })())
+  const onAbort = () => {
+    cdp?.close() // Reject a pending startup Runtime.evaluate immediately, not at its CDP bound.
+    // Never signal before PID/start identity capture. The next assertActive enters owned cleanup.
+    if (owned) void stop().catch(() => {})
+  }
+  signal?.addEventListener("abort", onAbort, { once: true })
   try {
+    assertActive()
     log = await open(join(root, "obsidian.log"), "wx")
     await symlink(root, tmpAlias)
+    assertActive()
     child = spawn(
       executable,
       [
@@ -260,9 +286,11 @@ export async function launchHost(output, executable) {
       scriptHash: sha(script),
     }
     await json(join(root, "owned-process.json"), owned)
+    assertActive()
     const until = Date.now() + RESOURCE_LIMITS.startupMs
     let port, page
     while (Date.now() < until) {
+      assertActive()
       const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "")
       port = Number(text.split("\n")[0])
       if (port) {
@@ -285,6 +313,7 @@ export async function launchHost(output, executable) {
       throw Error("owned process identity changed")
     let observed
     while (Date.now() < until) {
+      assertActive()
       observed = await cdp.evaluate(
         `(() => { if (!globalThis.app?.vault?.adapter) return null; const fs=require('fs'); return {vault:fs.realpathSync(app.vault.adapter.basePath), profile:require('@electron/remote').app.getPath('userData'), nonce:fs.readFileSync(app.vault.adapter.basePath+'/AK5583-NONCE','utf8'), scriptHash:require('crypto').createHash('sha256').update(fs.readFileSync(app.vault.adapter.basePath+'/Excalidraw/Scripts/LayerManager.md')).digest('hex'), native:!!process.versions.electron, url:location.href}; })()`,
       )
@@ -295,6 +324,7 @@ export async function launchHost(output, executable) {
     const guard = (expression) =>
       `(() => {const fs=require('fs'); if(fs.realpathSync(app.vault.adapter.basePath)!==${JSON.stringify(owned.vault)} || require('@electron/remote').app.getPath('userData')!==${JSON.stringify(owned.profile)} || fs.readFileSync(app.vault.adapter.basePath+'/AK5583-NONCE','utf8')!==${JSON.stringify(nonce)} || require('crypto').createHash('sha256').update(fs.readFileSync(app.vault.adapter.basePath+'/Excalidraw/Scripts/LayerManager.md')).digest('hex')!==${JSON.stringify(owned.scriptHash)}) throw Error('native host identity drift'); return (${expression});})()`
     const evaluate = async (expression) => {
+      assertActive()
       const liveNow = await processIdentity(owned.pid)
       if (liveNow.start !== owned.start || !liveNow.cmdline.includes(`--user-data-dir=${profile}`))
         throw Error("owned process identity drift")

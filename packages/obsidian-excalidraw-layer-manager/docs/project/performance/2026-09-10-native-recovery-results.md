@@ -154,3 +154,14 @@ next used; do not widen thresholds or infer a product defect from this inconclus
 Current-main candidates also need explicit subject compatibility: the measured baseline
 predates the keyboard-help change. A new diagnostic or continuation requires its own
 lineage and failure reconciliation, not reuse of the consumed recovery lock.
+
+## Separate comparison prerequisite — October 1 development only
+
+AK6425's [bounded comparison v1](2026-10-01-bounded-native-comparison.md) introduces
+separate source/script identities and fresh subject locks with a shared frozen evaluator,
+strict focus declarations and focus/lostFocus telemetry on the settlement-failure catch.
+It does not reinterpret this historical failure, authenticate changed subjects under the
+consumed recovery lock, modify archive bytes or change any baseline disposition above.
+Local tests and independent inspection are not native proof; a fresh disposable-host
+proof window still needs explicit authentication/focus/heavy-job admission. No campaign,
+baseline sweep, product optimization or publication was executed by this prerequisite.

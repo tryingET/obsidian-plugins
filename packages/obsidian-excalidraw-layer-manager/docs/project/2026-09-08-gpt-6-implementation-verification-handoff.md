@@ -1,10 +1,18 @@
 ---
-summary: "Independent GPT-6 implementation-verification handoff for the published Layer Manager maintainer-feedback work, its remaining race/data-safety blockers, and upstream-readiness decision."
+summary: "Historical September 8 implementation-verification record preserving the original verdict, unpublished-candidate limits and 13 expanded failures; not current execution instructions or live status."
 read_when:
-  - "You are independently reviewing whether the Layer Manager maintainer-feedback implementation is complete and safe to take upstream."
-  - "You need to distinguish published normal-path fixes from the unpublished candidate and the 13 expanded regression failures."
-type: "handoff"
+  - "You are inspecting the dated September 8 review questions, claims and verification commands as historical evidence."
+  - "You need the original 13-failure and unavailable-candidate record without treating it as today's task state."
+type: "record"
 ---
+
+> **Historical record — execution authority retired on 2026-10-02.** The original questions,
+> commands, claims and verdicts below are preserved as dated evidence, not current execution
+> instructions or live status. The original `not ready; blocking issue remains` verdict and
+> all 13 expanded failures remain intact; this classification does not claim later resolution.
+> Do not follow the archived reviewer prompts or run their commands without separately
+> established current AK scope and authorization. The historical AK creation binding is
+> unestablished; no later task is retrospectively credited with this handoff.
 
 # GPT-6 implementation verification handoff — Layer Manager X
 

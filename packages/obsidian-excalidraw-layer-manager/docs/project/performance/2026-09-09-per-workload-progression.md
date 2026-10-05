@@ -1,10 +1,18 @@
 ---
-summary: "AK5583 approved per-shape progression, compatible frozen evidence carry-forward, independent resource censoring and subset calibration reporting."
+summary: "Historical AK5583 per-shape continuation record; superseded as current execution guidance by the operator-accepted narrowed baseline, not complete 192-case coverage."
 read_when:
-  - "Continuing native large-canvas coverage without letting one resource-blocked shape stop other shapes."
-  - "Interpreting carried-forward cases, censored descendants or partial calibration summaries."
-type: "reference"
+  - "Inspecting the dated September 9 progression, carry-forward and failure inventory as historical evidence."
+  - "Comparing the historical partial matrix with the later operator-accepted bounded recovery report."
+type: "record"
+task_id: 5583
 ---
+
+> **Historical continuation record — not an active resume instruction.** AK task5583 is
+> terminal (`done`, 2026-09-10) under its operator-approved narrowed version3 contract; see
+> [the later bounded recovery report](2026-09-10-native-recovery-results.md). The September9
+> counts, failures, commands and incomplete-task wording below remain the original dated
+> record, not current task state or authorization to expand/replay the baseline. Closed task
+> status does not make the historical 192-case matrix complete or reclassify any failure.
 
 # Per-workload progression — explicit amendment
 
