@@ -165,3 +165,38 @@ consumed recovery lock, modify archive bytes or change any baseline disposition 
 Local tests and independent inspection are not native proof; a fresh disposable-host
 proof window still needs explicit authentication/focus/heavy-job admission. No campaign,
 baseline sweep, product optimization or publication was executed by this prerequisite.
+
+## Fresh disposable-host prerequisite proof — October 6, executed
+
+The owner authorized the fresh-host proof on the 2026-10-06 owner docket: system Obsidian,
+the 5622 treeBuilder candidate, run in a nested window (AK evidence 13998). It ran once,
+01:36–01:52Z, under comparison `c8247818-8a3f-45c2-be83-f3a9107ad6fb`; the manifest SHA256 is
+`1a41d753af81ba9fe2b1d8a747e13807d6390e2d82b44a9e402ea62727461b61`.
+
+- **Subjects.** Control is this package at `20adc32c`, exported. The candidate is a read-only
+  copy of `ar-5622-candidate-01-1e6a78e7`; it differs only in `src/domain/treeBuilder.ts`.
+  Both use the same frozen `package-lock.json` and dependency tree.
+- **Executable.** The installed system package (obsidian 1.13.7-2: `app.asar`,
+  `obsidian.asar` and `app.asar.unpacked`) is copied into the extracted layout the freeze
+  pins. `resources/obsidian.asar` is byte-identical to `/usr/lib/obsidian/obsidian.asar`
+  (`a52a7daf…`). The launcher `exec`s `electron43`, so the root PID is preserved. Electron is
+  43.7.3. The Electron runtime is recorded per host, not pinned by the freeze.
+- **Display.** The run used a nested niri compositor (workstation skill
+  `nested-niri-gui-isolation`). The controller ran with the nested `WAYLAND_DISPLAY` and
+  `NIRI_SOCKET`; `native-host.js` and `native-focus.js` needed no change. The operator's
+  desktop, focus and running Obsidian were untouched. A probe inside the nested compositor
+  measured 61 fps, `visible` and `hasFocus`.
+- **Result.** `comparison-controller.js prerequisites` returned `passed`. The prerequisite
+  index SHA256 is `68ff9b7a1b7fa08f8ee8df29e3a14f04176f1260e8c8bdb742870919567d57dc`. All 12
+  hosts exited 0 and every owned process group was stopped. Sentinels and pilots passed for
+  both subjects with `documentFocused: true`. All 8 mutants were killed by their intended
+  fault, natively, with focus held (`lostFocus: false`):
+  - no-op and stale-cache: settlement timeout;
+  - dropped-row: `rows-exact` mismatch, 99 of 100 rows;
+  - check-bypass: zero checks, rejected for skipping its mandatory checks.
+- **Admission.** heavy-job admission waited for capacity once (AK6735) and then admitted
+  normally.
+
+This is prerequisite proof only. The 117-case measurement (`comparison-controller.js run`)
+belongs to the AK5622 campaign and was not started; it would consume both subject locks.
+Evidence root: `~/.local/state/pi-quests/tmp/ak6425-native-20261006/`.

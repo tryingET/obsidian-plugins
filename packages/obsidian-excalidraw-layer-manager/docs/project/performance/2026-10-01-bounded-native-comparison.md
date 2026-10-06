@@ -108,7 +108,11 @@ These are cooperative same-user byte and receipt checks, not signed remote attes
 a malicious-code sandbox or proof about untracked escaped processes. Synthetic `native:true`
 fixtures are explicitly **not native execution evidence**.
 
-## Preparation and separately gated live proof — NOT executed
+## Preparation and separately gated live proof
+
+The prerequisite step below was executed once on 2026-10-06 with owner authorization; see
+[the results](2026-09-10-native-recovery-results.md#fresh-disposable-host-prerequisite-proof--october-6-executed).
+The measurement `run` remains unexecuted.
 
 From the reviewed evaluator package, create a new home-backed evidence root outside the
 source/evaluator/test inventories. `CONTROL` and `CANDIDATE` must be separately authorized
