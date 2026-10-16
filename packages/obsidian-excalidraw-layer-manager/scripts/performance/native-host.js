@@ -127,6 +127,21 @@ export class Cdp {
   }
 }
 
+/**
+ * The Obsidian CLI socket ($XDG_RUNTIME_DIR/.obsidian-cli.sock) is per user, not per --user-data-dir: a host that
+ * inherits the teacher's runtime dir takes the socket over and unlinks it on exit (AK7068). The host gets its own
+ * runtime dir; Wayland and the D-Bus session bus stay reachable through absolute paths into the outer one.
+ */
+export function isolatedRuntimeEnv(runtime, env = process.env) {
+  const outer = env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}`
+  const wayland = env.WAYLAND_DISPLAY ?? "wayland-0"
+  return {
+    XDG_RUNTIME_DIR: runtime,
+    WAYLAND_DISPLAY: wayland.startsWith("/") ? wayland : join(outer, wayland),
+    DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS ?? `unix:path=${join(outer, "bus")}`,
+  }
+}
+
 export async function launchHost(
   output,
   executable,
@@ -150,6 +165,8 @@ export async function launchHost(
     nonce = randomUUID()
   await mkdir(vault)
   await mkdir(profile)
+  const runtime = join(root, "run")
+  await mkdir(runtime, { mode: 0o700 })
   await mkdir(join(vault, ".obsidian/plugins"), { recursive: true })
   const pluginSource = join(repoRoot, "apps/lab-vault/.obsidian/plugins/obsidian-excalidraw-plugin")
   const pluginDestination = join(vault, ".obsidian/plugins/obsidian-excalidraw-plugin")
@@ -261,6 +278,7 @@ export async function launchHost(
       {
         env: {
           ...process.env,
+          ...isolatedRuntimeEnv(runtime),
           TMPDIR: tmpAlias,
           TMP: tmpAlias,
           TEMP: tmpAlias,
