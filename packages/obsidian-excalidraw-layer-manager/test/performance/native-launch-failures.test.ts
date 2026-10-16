@@ -90,6 +90,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe("Given the teacher's Obsidian owns the per-user CLI socket in $XDG_RUNTIME_DIR (AK7068)", () => {
+  it("When launchHost spawns Obsidian Then it gets its own runtime dir under the run root and reaches Wayland and D-Bus by absolute paths", async () => {
+    mode = "spawn-error"
+    const env = { ...process.env }
+    process.env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+    process.env["WAYLAND_DISPLAY"] = "wayland-1"
+    delete process.env["DBUS_SESSION_BUS_ADDRESS"]
+    try {
+      await expect(launchHost(root, "/opt/obsidian")).rejects.toThrow("injected spawn failure")
+    } finally {
+      process.env = env
+    }
+    const spawned = io.spawn.mock.calls[0]?.[2]?.env as Record<string, string>
+    expect(spawned["XDG_RUNTIME_DIR"]).toBe(`${root}/run`)
+    expect(spawned["WAYLAND_DISPLAY"]).toBe("/run/user/1000/wayland-1")
+    expect(spawned["DBUS_SESSION_BUS_ADDRESS"]).toBe("unix:path=/run/user/1000/bus")
+    expect(io.mkdir).toHaveBeenCalledWith(`${root}/run`, { mode: 0o700 })
+  })
+})
+
 describe("Given launchHost owns only a fresh injected native process", () => {
   it("When spawn emits an error Then retain launch failure and no-child cleanup, close log and release only its alias", async () => {
     mode = "spawn-error"
