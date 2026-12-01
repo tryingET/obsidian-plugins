@@ -32,6 +32,7 @@ class FakeDomElement {
   readonly style: Record<string, string> = {}
 
   textContent: string | null = ""
+  ariaLabel = ""
   disabled = false
   title = ""
   value = ""
@@ -537,6 +538,128 @@ describe("sidepanel quick-move renderer", () => {
     const repeatButton = findButtonWithPrefix(renderedContainer, "↺ Last:")
     expect(repeatButton).toBeDefined()
     expect(repeatButton?.textContent).toContain("Renamed")
+  })
+
+  it("qualifies duplicate dropdown destinations once and names the selected action", () => {
+    const document = new FakeDocument()
+    const container = document.createElement("div")
+    renderSidepanelQuickMove(
+      makeBaseInput(document, container, {
+        tree: ["West", "East"].map((frame) =>
+          makeFrameNode(frame, [makeGroupNode("G", [], frame, "Plans")]),
+        ),
+        quickPresetInlineMax: 1,
+        selection: {
+          elementIds: ["A"],
+          nodes: [makeElementNode("A", "West")],
+          frameResolution: makeFrameResolution("West"),
+        },
+      }),
+    )
+    const select = findSelects(container)[0]
+    if (!select) throw new Error("Expected a destination select")
+    expect(select.ariaLabel).toBe("Choose move destination")
+    expect(select.children.slice(1).map((child) => child.textContent)).toEqual([
+      "Inside Plans — frame West",
+      "Inside Plans — frame East",
+    ])
+    select.value = makePresetKey(["G"], "West")
+    select.dispatchEvent(new FakeDomEvent("change"))
+    expect(findButtonByText(container, "Move")?.ariaLabel).toBe(
+      "Move selection: Inside Plans — frame West",
+    )
+  })
+
+  it("keeps compact live names distinct without changing clicks or shortcut digits", async () => {
+    const document = new FakeDocument()
+    const container = document.createElement("div")
+    const shared = "Production drawings for the northern district"
+    const west = `${shared} West`
+    const east = `${shared} East`
+    const saved = (id: string): LastQuickMoveDestination => ({
+      kind: "preset",
+      preset: {
+        key: makePresetKey([id], null),
+        targetParentPath: [id],
+        targetFrameId: null,
+        label: "stale saved name",
+      },
+    })
+    const input = makeBaseInput(document, container, {
+      tree: [makeGroupNode("G0", [], null, west), makeGroupNode("G1", [], null, east)],
+      lastQuickMoveDestination: saved("G0"),
+      recentQuickMoveDestinations: [saved("G1")],
+      showShortcutHints: true,
+    })
+    renderSidepanelQuickMove(input)
+    const buttons = flattenElements(container).filter((el) => el.tagName === "BUTTON")
+    const repeat = buttons.find((el) => el.textContent?.startsWith("↺ Last:"))
+    const recent = buttons.find((el) => el.textContent?.endsWith("East"))
+    expect(repeat?.textContent).toMatch(/….*West$/u)
+    expect(recent?.textContent).toMatch(/….*East$/u)
+    expect(repeat?.ariaLabel).toContain(`Inside ${west}`)
+    expect(recent?.ariaLabel).toContain(`Inside ${east}`)
+    expect(repeat?.children[0]?.textContent).toBe("1")
+    expect(recent?.children[0]?.textContent).toBe("2")
+    repeat?.click()
+    recent?.click()
+    await flushAsync()
+    expect(input.onApplyGroupPreset).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ key: "null:G0" }),
+    )
+    expect(input.onApplyGroupPreset).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ key: "null:G1" }),
+    )
+  })
+
+  it("retains visibly different destinations when only the middle of long names differs", () => {
+    const document = new FakeDocument()
+    const container = document.createElement("div")
+    const labels = ["North", "South"].map(
+      (area) => `Unpublished production drawing ${area} district for the same final presentation`,
+    )
+    renderSidepanelQuickMove(
+      makeBaseInput(document, container, {
+        tree: labels.map((label, i) => makeGroupNode(`G${i}`, [], null, label)),
+      }),
+    )
+    for (const [i, label] of labels.entries()) {
+      const button = flattenElements(container).find(
+        (el) => el.tagName === "BUTTON" && el.ariaLabel.includes(label),
+      )
+      expect(button?.textContent).toContain(i === 0 ? "North" : "South")
+      expect(button?.title).toBe("")
+    }
+  })
+
+  it("distinguishes recent roots of identically named frames even on the disabled button", () => {
+    const document = new FakeDocument()
+    const container = document.createElement("div")
+    renderSidepanelQuickMove(
+      makeBaseInput(document, container, {
+        tree: ["F1", "F2"].map((id) => ({ ...makeFrameNode(id, []), label: "Sprint board" })),
+        selection: {
+          elementIds: ["A"],
+          nodes: [makeElementNode("A", "F1")],
+          frameResolution: makeFrameResolution("F1"),
+        },
+        recentQuickMoveDestinations: [
+          { kind: "root", targetFrameId: "F1" },
+          { kind: "root", targetFrameId: "F2" },
+        ],
+      }),
+    )
+    const recent = flattenElements(container).filter(
+      (el) => el.tagName === "BUTTON" && el.textContent?.startsWith("Frame root:"),
+    )
+    expect(recent.map((el) => el.textContent)).toEqual([
+      expect.stringContaining("F1"),
+      expect.stringContaining("F2"),
+    ])
+    expect(recent[0]?.ariaLabel).toContain("Sprint board")
+    expect(recent[1]?.disabled).toBe(true)
   })
 
   it("disables structural quick-move controls when selection includes frame rows", () => {

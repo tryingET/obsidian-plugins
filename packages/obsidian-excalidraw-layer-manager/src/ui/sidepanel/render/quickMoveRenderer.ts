@@ -9,11 +9,7 @@ import {
   rankQuickMoveDestinationsByCompatibility,
   type SidepanelQuickMoveDestinationProjection,
 } from "../quickmove/destinationProjection.js"
-import {
-  type GroupReparentPreset,
-  type SharedFrameResolution,
-  truncateLabel,
-} from "../quickmove/presetHelpers.js"
+import type { GroupReparentPreset, SharedFrameResolution } from "../quickmove/presetHelpers.js"
 import type { LastQuickMoveDestination } from "../quickmove/quickMovePersistenceService.js"
 import {
   resolveStructuralSelectionIssue,
@@ -89,6 +85,10 @@ const styleQuickMoveButton = (
   button.style.borderRadius = "5px"
   button.style.border = "1px solid var(--background-modifier-border, rgba(120,120,120,0.18))"
   button.style.boxShadow = "none"
+  button.style.maxWidth = "100%"
+  button.style.whiteSpace = "normal"
+  button.style.overflowWrap = "anywhere"
+  button.style.height = "auto"
   button.style.background =
     tone === "primary"
       ? "var(--background-secondary-alt, rgba(120,120,120,0.1))"
@@ -119,7 +119,7 @@ const createQuickMoveButton = (
 
 const toQuickMoveDestinationKey = (destination: LastQuickMoveDestination): string => {
   return destination.kind === "root"
-    ? `root:${destination.targetFrameId ?? "canvas"}`
+    ? `root:${JSON.stringify(destination.targetFrameId)}`
     : `preset:${destination.preset.key}`
 }
 
@@ -245,13 +245,6 @@ const decorateQuickMoveButtonWithShortcut = (
   appendShortcutBadge(button, digit)
 }
 
-const resolveSelectionIssue = (
-  selection: SidepanelQuickMoveSelection,
-  _frameResolution: SharedFrameResolution,
-): string | null => {
-  return resolveStructuralSelectionIssue(selection)
-}
-
 const describeRootDestination = (
   destination: Extract<LastQuickMoveDestination, { readonly kind: "root" }>,
   frameLabelById: ReadonlyMap<string, string>,
@@ -279,46 +272,63 @@ const describePresetDestinationOptionLabel = (
   preset: GroupReparentPreset,
   frameLabelById: ReadonlyMap<string, string>,
 ): string => {
-  return `${preset.label} · ${describeFrameSurface(preset.targetFrameId, frameLabelById)}`
+  const frame = describeFrameSurface(preset.targetFrameId, frameLabelById)
+  // Duplicate names may already carry this frame, followed by a path or key.
+  return preset.label.split(" — ").slice(1).includes(frame)
+    ? preset.label
+    : `${preset.label} · ${frame}`
 }
 
-const describePresetDestinationTitle = (
-  preset: GroupReparentPreset,
-  frameLabelById: ReadonlyMap<string, string>,
-): string => {
-  const pathLabel =
-    preset.targetParentPath.length > 0 ? ` · path ${preset.targetParentPath.join(" / ")}` : ""
-
-  return `${preset.label} · ${describeFrameSurface(preset.targetFrameId, frameLabelById)}${pathLabel}`
+const compactCaption = (label: string, limit: number): string => {
+  const points = Array.from(label)
+  if (points.length <= limit) return label
+  // Spend the scarce space on the name, not on the recurring group prefix.
+  const name = label.startsWith("Inside ") ? points.slice(7) : points
+  if (name.length <= limit) return name.join("")
+  const head = Math.floor((limit - 1) / 2)
+  return `${name.slice(0, head).join("")}…${name.slice(head + 1 - limit).join("")}`
 }
 
-const describeReviewScopeTitle = (reviewScope: SidepanelQuickMoveReviewScope): string => {
-  if (!reviewScope.active) {
-    return ""
+const buildButtonCaptions = (
+  destinations: readonly LastQuickMoveDestination[],
+  frameLabels: ReadonlyMap<string, string>,
+  limit: number,
+) => {
+  const fullByKey = new Map<string, string>()
+  const seenRootLabels = new Set<string>()
+  const duplicateRootLabels = new Set<string>()
+  for (const destination of destinations) {
+    const key = toQuickMoveDestinationKey(destination)
+    if (fullByKey.has(key)) continue
+    if (destination.kind === "preset") {
+      fullByKey.set(key, destination.preset.label)
+    } else {
+      const label = describeRootDestination(destination, frameLabels)
+      if (seenRootLabels.has(label)) duplicateRootLabels.add(label)
+      seenRootLabels.add(label)
+      fullByKey.set(key, label)
+    }
+  }
+  for (const destination of destinations) {
+    if (destination.kind !== "root") continue
+    const key = toQuickMoveDestinationKey(destination)
+    const label = fullByKey.get(key)
+    if (label && duplicateRootLabels.has(label))
+      fullByKey.set(key, `${label} (${destination.targetFrameId})`)
   }
 
-  const contextFragment =
-    reviewScope.contextRowCount > 0
-      ? reviewScope.contextRowCount === 1
-        ? " + 1 context row"
-        : ` + ${reviewScope.contextRowCount} context rows`
-      : ""
-
-  const matchingLabel =
-    reviewScope.matchingRowCount === 1
-      ? "1 matching row"
-      : `${reviewScope.matchingRowCount} matching rows`
-
-  return `Filtered review scope: ${matchingLabel}${contextFragment}. Commands still target canonical selected rows.`
-}
-
-const qualifyQuickMoveTitle = (
-  baseTitle: string,
-  reviewScope: SidepanelQuickMoveReviewScope,
-): string => {
-  return reviewScope.active
-    ? `${baseTitle} Review scope only — command still targets canonical selected rows.`
-    : baseTitle
+  const used = new Set<string>()
+  const collisions = new Set<string>()
+  for (const full of fullByKey.values()) {
+    const short = compactCaption(full, limit)
+    if (used.has(short)) collisions.add(short)
+    used.add(short)
+  }
+  return (destination: LastQuickMoveDestination) => {
+    const full = fullByKey.get(toQuickMoveDestinationKey(destination)) ?? ""
+    const short = compactCaption(full, limit)
+    return { full, visible: collisions.has(short) ? full : short }
+  }
 }
 
 const isSameDestination = (
@@ -344,9 +354,8 @@ export const renderSidepanelQuickMove = (
   const renderState: SidepanelQuickMoveRenderState = {
     hasSelection: input.selection.elementIds.length > 0,
     frameResolution: input.selection.frameResolution,
-    selectionIssue: resolveSelectionIssue(input.selection, input.selection.frameResolution),
+    selectionIssue: resolveStructuralSelectionIssue(input.selection),
   }
-
   const projectedInput: SidepanelQuickMoveRenderInput = {
     ...input,
     lastQuickMoveDestination: projectQuickMoveDestination(
@@ -380,18 +389,64 @@ export const renderSidepanelQuickMove = (
     quickPresetInlineMax: projectedInput.quickPresetInlineMax,
   })
 
-  appendLastQuickMoveControl(projectedInput, presetRow, renderState, shortcutTargets)
-  appendRecentDestinationControls(projectedInput, presetRow, renderState, shortcutTargets)
-  appendRootMoveControl(projectedInput, presetRow, renderState, shortcutTargets)
+  const last = projectedInput.lastQuickMoveDestination
+  const recent = rankQuickMoveDestinationsByCompatibility(
+    projectedInput.recentQuickMoveDestinations.filter(
+      (destination) => !last || !isSameDestination(destination, last),
+    ),
+    renderState.frameResolution,
+  ).slice(0, RECENT_TARGET_BUTTON_MAX)
+  const root: LastQuickMoveDestination = {
+    kind: "root",
+    targetFrameId: renderState.frameResolution.frameId,
+  }
+  const inline = rankedTopLevelPresets.length <= projectedInput.quickPresetInlineMax
+  const inlineDestinations = inline
+    ? rankedTopLevelPresets.map((preset) => ({ kind: "preset" as const, preset }))
+    : []
+  const caption = buildButtonCaptions(
+    [root, ...(last ? [last] : []), ...recent, ...inlineDestinations],
+    input.destinationProjection.frameLabelById,
+    input.lastMoveLabelMax,
+  )
 
-  if (rankedTopLevelPresets.length <= projectedInput.quickPresetInlineMax) {
-    appendInlinePresetButtons(
-      projectedInput,
-      presetRow,
-      rankedTopLevelPresets,
-      renderState,
-      shortcutTargets,
-    )
+  const addButton = (
+    destination: LastQuickMoveDestination,
+    role: "last" | "recent" | "root" | "inline",
+  ): void => {
+    const { visible, full } = caption(destination)
+    const marked =
+      role === "inline"
+        ? !!last && isSameDestination(last, destination)
+        : role === "root" &&
+          renderState.hasSelection &&
+          last?.kind === "root" &&
+          isRootFrameCompatible(renderState.frameResolution, last)
+    const label =
+      role === "last"
+        ? `↺ Last: ${visible}`
+        : `${role === "root" ? "Root" : visible}${marked ? " ★" : ""}`
+    const button = createQuickMoveButton(projectedInput, label, async () => {
+      if (destination.kind === "root") await input.onMoveSelectionToRoot(destination.targetFrameId)
+      else await input.onApplyGroupPreset(destination.preset)
+    })
+    button.ariaLabel = `${role === "last" ? "Repeat last move" : "Move selection"}: ${full}`
+    button.disabled =
+      !!renderState.selectionIssue ||
+      !isDestinationFrameCompatible(renderState.frameResolution, destination)
+    if (!button.disabled || role === "root" || role === "inline") {
+      decorateQuickMoveButtonWithShortcut(projectedInput, button, shortcutTargets, destination)
+    }
+    presetRow.appendChild(button)
+  }
+  if (last) addButton(last, "last")
+  if (recent.length) {
+    appendRowTitle(presetRow, projectedInput, "Recent:")
+    for (const destination of recent) addButton(destination, "recent")
+  }
+  addButton(root, "root")
+  if (inline) {
+    for (const destination of inlineDestinations) addButton(destination, "inline")
   } else {
     appendPresetDropdown(projectedInput, presetRow, rankedTopLevelPresets, renderState)
   }
@@ -429,179 +484,6 @@ const appendRowTitle = (
   row.appendChild(title)
 }
 
-const appendRootMoveControl = (
-  input: SidepanelQuickMoveRenderInput,
-  presetRow: HTMLElement,
-  renderState: SidepanelQuickMoveRenderState,
-  shortcutTargets: readonly QuickMoveShortcutTarget[],
-): void => {
-  const rootLabel =
-    renderState.hasSelection &&
-    input.lastQuickMoveDestination?.kind === "root" &&
-    isRootFrameCompatible(renderState.frameResolution, input.lastQuickMoveDestination)
-      ? "Root ★"
-      : "Root"
-  const rootButton = createQuickMoveButton(input, rootLabel, async () => {
-    await input.onMoveSelectionToRoot(renderState.frameResolution.frameId)
-  })
-
-  rootButton.disabled = !!renderState.selectionIssue
-
-  const rootDestination: LastQuickMoveDestination = {
-    kind: "root",
-    targetFrameId: renderState.frameResolution.frameId,
-  }
-
-  decorateQuickMoveButtonWithShortcut(input, rootButton, shortcutTargets, rootDestination)
-  presetRow.appendChild(rootButton)
-}
-
-const appendLastQuickMoveControl = (
-  input: SidepanelQuickMoveRenderInput,
-  presetRow: HTMLElement,
-  renderState: SidepanelQuickMoveRenderState,
-  shortcutTargets: readonly QuickMoveShortcutTarget[],
-): void => {
-  const lastDestination = input.lastQuickMoveDestination
-  if (!lastDestination) {
-    return
-  }
-
-  const label =
-    lastDestination.kind === "root"
-      ? `↺ Last: ${describeRootDestination(lastDestination, input.destinationProjection.frameLabelById)}`
-      : `↺ Last: ${lastDestination.preset.label}`
-
-  const repeatButton = createQuickMoveButton(
-    input,
-    truncateLabel(label, input.lastMoveLabelMax),
-    async () => {
-      if (lastDestination.kind === "root") {
-        await input.onMoveSelectionToRoot(lastDestination.targetFrameId)
-        return
-      }
-
-      await input.onApplyGroupPreset(lastDestination.preset)
-    },
-  )
-
-  if (renderState.selectionIssue) {
-    repeatButton.disabled = true
-    presetRow.appendChild(repeatButton)
-    return
-  }
-
-  if (
-    lastDestination.kind === "root" &&
-    !isRootFrameCompatible(renderState.frameResolution, lastDestination)
-  ) {
-    repeatButton.disabled = true
-    presetRow.appendChild(repeatButton)
-    return
-  }
-
-  if (
-    lastDestination.kind === "preset" &&
-    !isPresetFrameCompatible(renderState.frameResolution, lastDestination.preset)
-  ) {
-    repeatButton.disabled = true
-    presetRow.appendChild(repeatButton)
-    return
-  }
-
-  decorateQuickMoveButtonWithShortcut(input, repeatButton, shortcutTargets, lastDestination)
-  presetRow.appendChild(repeatButton)
-}
-
-const appendRecentDestinationControls = (
-  input: SidepanelQuickMoveRenderInput,
-  presetRow: HTMLElement,
-  renderState: SidepanelQuickMoveRenderState,
-  shortcutTargets: readonly QuickMoveShortcutTarget[],
-): void => {
-  const recentDestinations = rankQuickMoveDestinationsByCompatibility(
-    input.recentQuickMoveDestinations.filter((destination) => {
-      const lastDestination = input.lastQuickMoveDestination
-      if (!lastDestination) {
-        return true
-      }
-
-      return !isSameDestination(destination, lastDestination)
-    }),
-    renderState.frameResolution,
-  ).slice(0, RECENT_TARGET_BUTTON_MAX)
-
-  if (recentDestinations.length === 0) {
-    return
-  }
-
-  const recentLabel = input.ownerDocument.createElement("span")
-  recentLabel.textContent = "Recent:"
-  recentLabel.style.fontSize = "11px"
-  recentLabel.style.opacity = "0.75"
-
-  presetRow.appendChild(recentLabel)
-
-  for (const destination of recentDestinations) {
-    const buttonLabel =
-      destination.kind === "root"
-        ? describeRootDestination(destination, input.destinationProjection.frameLabelById)
-        : truncateLabel(destination.preset.label, input.lastMoveLabelMax)
-
-    const button = createQuickMoveButton(input, buttonLabel, async () => {
-      if (destination.kind === "root") {
-        await input.onMoveSelectionToRoot(destination.targetFrameId)
-        return
-      }
-
-      await input.onApplyGroupPreset(destination.preset)
-    })
-
-    if (renderState.selectionIssue) {
-      button.disabled = true
-      presetRow.appendChild(button)
-      continue
-    }
-
-    if (!isDestinationFrameCompatible(renderState.frameResolution, destination)) {
-      button.disabled = true
-      presetRow.appendChild(button)
-      continue
-    }
-
-    decorateQuickMoveButtonWithShortcut(input, button, shortcutTargets, destination)
-    presetRow.appendChild(button)
-  }
-}
-
-const appendInlinePresetButtons = (
-  input: SidepanelQuickMoveRenderInput,
-  presetRow: HTMLElement,
-  presets: readonly GroupReparentPreset[],
-  renderState: SidepanelQuickMoveRenderState,
-  shortcutTargets: readonly QuickMoveShortcutTarget[],
-): void => {
-  for (const preset of presets) {
-    const lastDestination = input.lastQuickMoveDestination
-    const isLastPreset =
-      lastDestination?.kind === "preset" && lastDestination.preset.key === preset.key
-
-    const presetLabel = isLastPreset ? `${preset.label} ★` : preset.label
-    const presetButton = createQuickMoveButton(input, presetLabel, async () => {
-      await input.onApplyGroupPreset(preset)
-    })
-
-    const isFrameCompatible = isPresetFrameCompatible(renderState.frameResolution, preset)
-    presetButton.disabled = !!renderState.selectionIssue || !isFrameCompatible
-
-    decorateQuickMoveButtonWithShortcut(input, presetButton, shortcutTargets, {
-      kind: "preset",
-      preset,
-    })
-    presetRow.appendChild(presetButton)
-  }
-}
-
 const appendPresetDropdown = (
   input: SidepanelQuickMoveRenderInput,
   presetRow: HTMLElement,
@@ -616,6 +498,7 @@ const appendPresetDropdown = (
 
   const select = input.ownerDocument.createElement("select")
   styleQuickMoveSelect(select, 180)
+  select.ariaLabel = "Choose move destination"
 
   const placeholder = input.ownerDocument.createElement("option")
   placeholder.value = ""
@@ -681,17 +564,9 @@ const appendPresetDropdown = (
 
     applyButton.disabled = !canApply
 
-    if (renderState.selectionIssue) {
-      return
-    }
-
-    if (!preset) {
-      return
-    }
-
-    if (!isPresetFrameCompatible(renderState.frameResolution, preset)) {
-      return
-    }
+    applyButton.ariaLabel = preset
+      ? `Move selection: ${describePresetDestinationOptionLabel(preset, input.destinationProjection.frameLabelById)}`
+      : "Move selection to chosen group"
   }
 
   select.addEventListener("change", updateApplyState)
