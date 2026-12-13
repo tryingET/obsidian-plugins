@@ -59,6 +59,9 @@ interface SidepanelRowRenderInput {
 interface SidepanelRowRenderResult {
   readonly row: HTMLDivElement
   readonly renameInputForAutofocus: HTMLInputElement | null
+  readonly labelElement: HTMLSpanElement | null
+  readonly metaHost: HTMLDivElement | null
+  readonly firstActionButton: HTMLButtonElement | null
 }
 
 const createMetaBadge = (
@@ -301,18 +304,21 @@ export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRow
 
   appendExpandControl(input, row, rowDescriptors.expandButtonLabel)
 
-  const renameInputForAutofocus = appendLabelOrRenameInput(
+  const { renameInputForAutofocus, labelElement } = appendLabelOrRenameInput(
     input,
     row,
     rowDescriptors.typeBadge.text,
   )
-  appendMetaBadges(input, row, rowDescriptors.metaBadges)
-  appendRowActionButtons(input, row)
+  const metaHost = appendMetaBadges(input, row, rowDescriptors.metaBadges)
+  const firstActionButton = appendRowActionButtons(input, row)
   appendDropHintAssistiveLabel(input, row)
 
   return {
     row,
     renameInputForAutofocus,
+    labelElement,
+    metaHost,
+    firstActionButton,
   }
 }
 
@@ -355,7 +361,10 @@ const appendLabelOrRenameInput = (
   input: SidepanelRowRenderInput,
   row: HTMLDivElement,
   typeBadgeLabel: string,
-): HTMLInputElement | null => {
+): {
+  readonly renameInputForAutofocus: HTMLInputElement | null
+  readonly labelElement: HTMLSpanElement | null
+} => {
   const inlineRenameState =
     input.inlineRenameState?.nodeId === input.node.id ? input.inlineRenameState : null
 
@@ -408,7 +417,10 @@ const appendLabelOrRenameInput = (
 
     // The renderer also needs the current input for focus/caret preservation
     // after the initial autofocus request has already been consumed.
-    return renameInput
+    return {
+      renameInputForAutofocus: renameInput,
+      labelElement: null,
+    }
   }
 
   const label = input.ownerDocument.createElement("span")
@@ -432,31 +444,92 @@ const appendLabelOrRenameInput = (
     input.nodeVisualState.visibility === "hidden" ? "line-through" : "none"
   row.appendChild(label)
 
-  return null
+  return {
+    renameInputForAutofocus: null,
+    labelElement: label,
+  }
 }
 
-const appendMetaBadges = (
-  input: SidepanelRowRenderInput,
-  row: HTMLDivElement,
-  metaBadges: readonly SidepanelRowBadgeDescriptor[],
-): void => {
-  if (metaBadges.length === 0) {
-    return
-  }
-
-  const metaHost = input.ownerDocument.createElement("div")
+const createMetaHost = (ownerDocument: Document): HTMLDivElement => {
+  const metaHost = ownerDocument.createElement("div")
   metaHost.style.display = "inline-flex"
   metaHost.style.alignItems = "center"
   metaHost.style.justifyContent = "flex-end"
   metaHost.style.flexWrap = "wrap"
   metaHost.style.gap = "3px"
   metaHost.style.rowGap = "2px"
+  return metaHost
+}
+
+const appendMetaBadges = (
+  input: SidepanelRowRenderInput,
+  row: HTMLDivElement,
+  metaBadges: readonly SidepanelRowBadgeDescriptor[],
+): HTMLDivElement | null => {
+  if (metaBadges.length === 0) {
+    return null
+  }
+
+  const metaHost = createMetaHost(input.ownerDocument)
 
   for (const badge of metaBadges) {
     metaHost.appendChild(createMetaBadge(input.ownerDocument, badge.text, badge.emphasis))
   }
 
   row.appendChild(metaHost)
+  return metaHost
+}
+
+export function patchRowFilterMatch(input: {
+  readonly ownerDocument: Document
+  readonly row: HTMLDivElement
+  readonly node: LayerNode
+  readonly nodeVisualState: SidepanelRowVisualState
+  readonly selected: boolean
+  readonly filterMatchKind: SidepanelFilterMatchKind
+  readonly labelElement: HTMLSpanElement | null
+  readonly metaHost: HTMLDivElement | null
+  readonly firstActionButton: HTMLButtonElement | null
+}): HTMLDivElement | null {
+  const rowDescriptors = buildSidepanelRowDescriptors({
+    node: input.node,
+    nodeVisualState: input.nodeVisualState,
+    filterMatchKind: input.filterMatchKind,
+  })
+  input.row.ariaLabel = rowDescriptors.ariaLabel
+  paintRowSelection(input.row, input.selected, input.filterMatchKind)
+  if (input.labelElement) {
+    input.labelElement.style.fontWeight = input.filterMatchKind === "self" ? "600" : "500"
+  }
+
+  if (rowDescriptors.metaBadges.length === 0) {
+    input.metaHost?.remove()
+    return null
+  }
+
+  let nextMetaHost = input.metaHost
+  if (nextMetaHost && nextMetaHost.parentElement === input.row) {
+    for (let i = nextMetaHost.children.length - 1; i >= 0; i -= 1) {
+      nextMetaHost.children[i]?.remove()
+    }
+  } else {
+    nextMetaHost?.remove()
+    nextMetaHost = createMetaHost(input.ownerDocument)
+    const anchor =
+      input.firstActionButton && input.firstActionButton.parentElement === input.row
+        ? input.firstActionButton
+        : null
+    if (typeof input.row.insertBefore === "function") {
+      input.row.insertBefore(nextMetaHost, anchor)
+    } else {
+      input.row.appendChild(nextMetaHost)
+    }
+  }
+
+  for (const badge of rowDescriptors.metaBadges) {
+    nextMetaHost.appendChild(createMetaBadge(input.ownerDocument, badge.text, badge.emphasis))
+  }
+  return nextMetaHost
 }
 
 const appendDropHintAssistiveLabel = (
@@ -482,10 +555,13 @@ const appendDropHintAssistiveLabel = (
   row.appendChild(assistiveLabel)
 }
 
-const appendRowActionButtons = (input: SidepanelRowRenderInput, row: HTMLDivElement): void => {
+const appendRowActionButtons = (
+  input: SidepanelRowRenderInput,
+  row: HTMLDivElement,
+): HTMLButtonElement | null => {
   const actions = input.actions
   if (!actions) {
-    return
+    return null
   }
 
   const visibilityButton = input.createIconActionButton(
@@ -529,4 +605,6 @@ const appendRowActionButtons = (input: SidepanelRowRenderInput, row: HTMLDivElem
   )
   styleRowActionButton(deleteButton)
   row.appendChild(deleteButton)
+
+  return visibilityButton
 }

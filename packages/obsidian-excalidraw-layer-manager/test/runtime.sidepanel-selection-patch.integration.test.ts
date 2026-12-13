@@ -349,11 +349,18 @@ describe("ExcalidrawSidepanelRenderer guarded in-place selection patch", () => {
     await f.key(" ", { code: "Space" })
     expect(f.treeRoot()).not.toBe(before)
 
-    // 4. Visual state mutation fails closed.
+    // 4. Visual state mutation bypasses selection-only patch and reconciles the changed row in place.
     before = f.treeRoot()
+    const row5Before = getInteractiveRows(f.root())[5]
+    const row4Before = getInteractiveRows(f.root())[4]
     f.elementStateById.set("r5", { opacity: 0, locked: true })
     await f.key(" ", { code: "Space" })
-    expect(f.treeRoot()).not.toBe(before)
+    expect(f.treeRoot()).toBe(before)
+    const rowsAfterVisual = getInteractiveRows(f.root())
+    expect(rowsAfterVisual[5]).not.toBe(row5Before)
+    expect(rowsAfterVisual[4]).toBe(row4Before)
+    expect((rowsAfterVisual[5] as unknown as { ariaLabel?: string }).ariaLabel).toContain("hidden")
+    expect((rowsAfterVisual[5] as unknown as { ariaLabel?: string }).ariaLabel).toContain("locked")
 
     // 5. Inline rename active renders input and never patches over rename UI.
     await f.key("Enter")

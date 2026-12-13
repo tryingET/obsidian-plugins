@@ -66,6 +66,12 @@ import {
   type SidepanelRowVisualState,
 } from "./sidepanel/render/rowModel.js"
 import {
+  buildRowContentStamp,
+  type ReconciledRowEntry,
+  type RowContentStamp,
+  reconcileRowTreeDom,
+} from "./sidepanel/render/rowReconciler.js"
+import {
   renderSidepanelRow,
   type SidepanelInlineRenameRenderState,
   type SidepanelRowDropHintKind,
@@ -118,15 +124,32 @@ interface ObsidianLike {
   app?: ObsidianAppLike
 }
 
+interface ReconciledRowMeta {
+  readonly branchContext: DragDropBranchContext
+  readonly siblingIndex: number
+  readonly nodeFrameId: string | null
+  readonly nodeDropTarget: NodeDropTarget
+  readonly activeDropHint: DragDropHint | null
+  readonly inlineRenameState: SidepanelInlineRenameRenderState | null
+}
+
 interface RenderedRowPreviewState {
   readonly row: HTMLDivElement
   readonly rowDomId: string
-  readonly node: LayerNode
-  readonly branchContext: DragDropBranchContext
-  readonly siblingIndex: number
+  node: LayerNode
+  branchContext: DragDropBranchContext
+  siblingIndex: number
   selected: boolean
-  readonly filterMatchKind: SidepanelFilterMatchKind
+  focused: boolean
+  filterMatchKind: SidepanelFilterMatchKind
   readonly nodeVisualState: SidepanelRowVisualState
+  readonly stamp: RowContentStamp
+  meta: ReconciledRowMeta
+  labelElement: HTMLSpanElement | null
+  metaHost: HTMLDivElement | null
+  firstActionButton: HTMLButtonElement | null
+  dirtyFromLivePreview: boolean
+  renameInputForAutofocus: HTMLInputElement | null
   dropHintAssistiveLabel: HTMLSpanElement | null
   dropHintIndicator: HTMLSpanElement | null
 }
@@ -608,9 +631,17 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #contentRoot: HTMLElement | null = null
   #rowTreeRoot: HTMLDivElement | null = null
   #statusHeader: HTMLDivElement | null = null
+  #filterSection: HTMLDivElement | null = null
+  #filterControlsRow: HTMLDivElement | null = null
+  #filterInput: HTMLInputElement | null = null
+  #filterClearButton: HTMLButtonElement | null = null
+  #filterReviewScopeHint: HTMLDivElement | null = null
+  #emptyStateElement: HTMLDivElement | null = null
   #mountedToolbar: SidepanelMountedToolbarControls | null = null
   #mountedQuickMove: SidepanelMountedQuickMoveControls | null = null
   #mountedActions: LayerManagerUiActions | undefined = undefined
+  #latestVisibleNodes: readonly LayerNode[] = []
+  #iconTemplateCache = new WeakMap<Document, Map<string, Node>>()
   #renderedRowPreviewStateByNodeId = new Map<string, RenderedRowPreviewState>()
   #lastRenderedDragDropHint: DragDropHint | null = null
   #latestModel: RenderViewModel | null = null
@@ -1104,7 +1135,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       !this.#dragDropController.dropHint &&
       !this.#lastRenderedDragDropHint
     )
-    const deferClear = focusReuse || selectionReuse
+    const shellReusableBeforeRender = this.canReuseLiveShell(this.#contentRoot, model.actions)
+    const deferClear = focusReuse || selectionReuse || shellReusableBeforeRender
     const liveRenderRoot = this.beginLiveRender(deferClear)
     if (!liveRenderRoot) {
       this.#fallbackRenderer.render(model)
@@ -1145,6 +1177,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       })
       if (selectionResult.patched) {
         patched = true
+        this.#latestVisibleNodes = liveRenderState.visibleNodes
         this.renderLiveStatusHeader(
           liveRenderRoot.contentRoot,
           liveRenderRoot.ownerDocument,
@@ -1163,15 +1196,181 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         }
       }
     }
-    if (!patched) {
+    let reconciled = false
+    if (!patched && this.canReuseLiveShell(liveRenderRoot.contentRoot, model.actions)) {
+      reconciled = true
+      this.updateKeyboardContextFromRender(model, liveRenderState)
+      this.#latestVisibleNodes = liveRenderState.visibleNodes
+      this.renderLiveStatusHeader(
+        liveRenderRoot.contentRoot,
+        liveRenderRoot.ownerDocument,
+        model.sceneVersion,
+      )
+      this.renderRowFilterControls(
+        liveRenderRoot.contentRoot,
+        liveRenderRoot.ownerDocument,
+        liveRenderState.rowFilter,
+      )
+      this.reconcileLiveToolbar(liveRenderState)
+      this.reconcileLiveQuickMove(
+        liveRenderRoot.contentRoot,
+        liveRenderRoot.ownerDocument,
+        model.actions,
+        liveRenderState,
+      )
+      this.reconcileLiveRows(liveRenderRoot, model.actions, liveRenderState)
+    } else if (!patched) {
       if (deferClear) this.clearLiveRows(liveRenderRoot.contentRoot)
       this.updateKeyboardContextFromRender(model, liveRenderState)
+      this.#latestVisibleNodes = liveRenderState.visibleNodes
       this.renderLivePanelChrome(liveRenderRoot, model.actions, liveRenderState)
       this.renderLiveRows(liveRenderRoot, model.actions, liveRenderState)
     }
-    this.finalizeLiveRender(liveRenderRoot.contentRoot, patched)
+    this.finalizeLiveRender(liveRenderRoot.contentRoot, patched || reconciled)
     this.#inlineRenameDomSession.restoreFocus()
     this.#keyboardHelp.restoreFocus()
+  }
+
+  private canReuseLiveShell(
+    contentRoot: HTMLElement | null,
+    actions: LayerManagerUiActions | undefined,
+  ): boolean {
+    if (!contentRoot || !this.#statusHeader || this.#statusHeader.parentElement !== contentRoot) {
+      return false
+    }
+    if (
+      !this.#filterSection ||
+      this.#filterSection.parentElement !== contentRoot ||
+      !this.#filterControlsRow ||
+      this.#filterControlsRow.parentElement !== this.#filterSection ||
+      !this.#filterInput ||
+      this.#filterInput.parentElement !== this.#filterControlsRow
+    ) {
+      return false
+    }
+    if (
+      !this.#mountedToolbar ||
+      this.#mountedToolbar.container.parentElement !== contentRoot ||
+      this.#mountedToolbar.hasActions !== !!actions
+    ) {
+      return false
+    }
+    if (this.#mountedToolbar.hasActions) {
+      if (
+        !this.#mountedToolbar.groupButton ||
+        this.#mountedToolbar.groupButton.parentElement !== this.#mountedToolbar.container ||
+        !this.#mountedToolbar.moveOutOfGroupButton ||
+        this.#mountedToolbar.moveOutOfGroupButton.parentElement !== this.#mountedToolbar.container
+      ) {
+        return false
+      }
+      for (const button of this.#mountedToolbar.reorderButtons) {
+        if (button.parentElement !== this.#mountedToolbar.container) {
+          return false
+        }
+      }
+    }
+    if (this.#mountedActions !== actions) {
+      return false
+    }
+    if (
+      actions &&
+      (!this.#mountedQuickMove || this.#mountedQuickMove.container.parentElement !== contentRoot)
+    ) {
+      return false
+    }
+    if (!this.#rowTreeRoot || this.#rowTreeRoot.parentElement !== contentRoot) {
+      return false
+    }
+    if (this.#emptyStateElement) {
+      return (
+        this.#renderedRowPreviewStateByNodeId.size === 0 &&
+        this.#rowTreeRoot.children.length === 1 &&
+        this.#rowTreeRoot.children[0] === this.#emptyStateElement
+      )
+    }
+    if (this.#rowTreeRoot.children.length !== this.#renderedRowPreviewStateByNodeId.size) {
+      return false
+    }
+    for (const mounted of this.#renderedRowPreviewStateByNodeId.values()) {
+      if (
+        mounted.row.parentElement !== this.#rowTreeRoot ||
+        mounted.row.id !== mounted.rowDomId ||
+        mounted.row.ariaSelected !== (mounted.selected ? "true" : "false")
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private reconcileLiveToolbar(liveRenderState: SidepanelLiveRenderState): void {
+    const toolbar = this.#mountedToolbar
+    if (!toolbar || !toolbar.hasActions) {
+      return
+    }
+    const selectedCount = liveRenderState.resolvedSelection.elementIds.length
+    const ungroupIssue = resolveStructuralSelectionIssue(liveRenderState.resolvedSelection)
+    if (toolbar.groupButton) {
+      toolbar.groupButton.disabled = selectedCount < 2
+    }
+    for (const button of toolbar.reorderButtons) {
+      button.disabled = selectedCount === 0
+    }
+    if (toolbar.moveOutOfGroupButton) {
+      toolbar.moveOutOfGroupButton.disabled = selectedCount === 0 || !!ungroupIssue
+    }
+  }
+
+  private reconcileLiveQuickMove(
+    container: HTMLElement,
+    ownerDocument: Document,
+    actions: LayerManagerUiActions | undefined,
+    liveRenderState: SidepanelLiveRenderState,
+  ): void {
+    if (!actions) {
+      return
+    }
+    const mounted = this.#mountedQuickMove
+    const lastDestination = this.#quickMovePersistenceService.lastQuickMoveDestination
+    const recentDestinations = this.#quickMovePersistenceService.recentQuickMoveDestinations
+    const hasSelection = liveRenderState.resolvedSelection.elementIds.length > 0
+    const frameResolution = liveRenderState.resolvedSelection.frameResolution
+    const selectionIssue = resolveStructuralSelectionIssue(liveRenderState.resolvedSelection)
+
+    const sameRecent =
+      !!mounted &&
+      mounted.recentQuickMoveDestinations.length === recentDestinations.length &&
+      mounted.recentQuickMoveDestinations.every((entry, idx) => entry === recentDestinations[idx])
+
+    if (
+      mounted &&
+      mounted.container.parentElement === container &&
+      mounted.hasActions &&
+      mounted.reviewScopeActive === liveRenderState.rowFilter.active &&
+      mounted.destinationProjection === liveRenderState.destinationProjection &&
+      mounted.lastQuickMoveDestination === lastDestination &&
+      sameRecent &&
+      mounted.hasSelection === hasSelection &&
+      mounted.frameOk === frameResolution.ok &&
+      mounted.frameId === frameResolution.frameId &&
+      mounted.selectionIssue === selectionIssue
+    ) {
+      if (mounted.presetSelect && mounted.presetSelect.value !== mounted.presetSelectDefaultValue) {
+        mounted.presetSelect.value = mounted.presetSelectDefaultValue
+        mounted.syncDropdownApplyState?.(selectionIssue)
+      }
+      return
+    }
+
+    this.renderLiveQuickMove(
+      container,
+      ownerDocument,
+      actions,
+      liveRenderState,
+      mounted?.container ?? null,
+    )
+    this.#quickMoveShortcutHintsRendered = false
   }
 
   private beginLiveRender(deferClear: boolean): SidepanelLiveRenderRoot | null {
@@ -1208,6 +1407,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     for (const child of Array.from(contentRoot.children)) {
       if (child !== this.#statusHeader) child.remove()
     }
+    this.#filterSection = null
+    this.#filterControlsRow = null
+    this.#filterInput = null
+    this.#filterClearButton = null
+    this.#filterReviewScopeHint = null
+    this.#emptyStateElement = null
     this.#rowTreeRoot = null
     this.#mountedToolbar = null
     this.#mountedQuickMove = null
@@ -1909,27 +2114,67 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     const rows = this.createRowTreeRoot(liveRenderRoot.ownerDocument)
     this.#rowTreeRoot = rows
     this.#mountedActions = actions
-    liveRenderRoot.contentRoot.appendChild(rows)
+    this.#emptyStateElement = null
 
     if (liveRenderState.visibleRowTree.length === 0) {
       this.renderEmptyRowTreeState(rows, liveRenderState.rowFilter)
     } else {
-      this.renderNodes(
+      this.reconcileNodesIntoContainer(
         rows,
         liveRenderState.visibleRowTree,
-        liveRenderState.visibleNodes,
-        liveRenderState.currentSelectedNodes,
-        0,
         liveRenderState.selectedNodeIds,
         actions,
-        {
-          frameId: null,
-          groupPath: [],
-        },
         liveRenderState.rowFilter.matchKindByNodeId,
       )
     }
 
+    this.syncRowTreeActiveDescendant(rows)
+    // Attach populated row tree once so initial mount avoids per-row live DOM mutations.
+    liveRenderRoot.contentRoot.appendChild(rows)
+    this.focusPendingInlineRenameInputIfNeeded()
+  }
+
+  private reconcileLiveRows(
+    liveRenderRoot: SidepanelLiveRenderRoot,
+    actions: LayerManagerUiActions | undefined,
+    liveRenderState: SidepanelLiveRenderState,
+  ): void {
+    const rows = this.#rowTreeRoot
+    if (!rows || rows.parentElement !== liveRenderRoot.contentRoot) {
+      this.renderLiveRows(liveRenderRoot, actions, liveRenderState)
+      return
+    }
+
+    this.#mountedActions = actions
+    if (liveRenderState.visibleRowTree.length === 0) {
+      if (typeof rows.replaceChildren === "function") {
+        rows.replaceChildren()
+      } else {
+        for (const mounted of this.#renderedRowPreviewStateByNodeId.values()) {
+          mounted.row.remove()
+        }
+      }
+      this.clearRenderedRowPreviewState()
+      this.renderEmptyRowTreeState(rows, liveRenderState.rowFilter)
+    } else {
+      if (this.#emptyStateElement) {
+        this.#emptyStateElement.remove()
+        this.#emptyStateElement = null
+      }
+      this.reconcileNodesIntoContainer(
+        rows,
+        liveRenderState.visibleRowTree,
+        liveRenderState.selectedNodeIds,
+        actions,
+        liveRenderState.rowFilter.matchKindByNodeId,
+      )
+    }
+
+    this.syncRowTreeActiveDescendant(rows)
+    this.focusPendingInlineRenameInputIfNeeded()
+  }
+
+  private syncRowTreeActiveDescendant(rows: HTMLDivElement): void {
     if (this.#focusedNodeId && this.#renderedRowPreviewStateByNodeId.has(this.#focusedNodeId)) {
       setTreeActiveDescendant(
         rows,
@@ -1938,6 +2183,27 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       )
     } else {
       setTreeActiveDescendant(rows, null)
+    }
+  }
+
+  private focusPendingInlineRenameInputIfNeeded(): void {
+    const renameState = this.#inlineRenameController.state
+    if (!renameState) {
+      return
+    }
+    const mounted = this.#renderedRowPreviewStateByNodeId.get(renameState.nodeId)
+    const renameInput = mounted?.renameInputForAutofocus ?? null
+    if (!renameInput) {
+      return
+    }
+    this.#inlineRenameDomSession.setInput(renameInput)
+    if (renameState.shouldAutofocusInput) {
+      try {
+        renameInput.focus()
+      } catch {
+        // no-op; best-effort autofocus
+      }
+      this.#inlineRenameController.markAutofocusHandled(renameState.nodeId)
     }
   }
 
@@ -1957,13 +2223,19 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     rows: HTMLDivElement,
     rowFilter: ReturnType<typeof buildSidepanelVisibleRowTreeResult>,
   ): void {
+    const nextText = rowFilter.active
+      ? `No rows match “${this.#rowFilterQuery.trim()}”.`
+      : "No layer rows available."
+    if (this.#emptyStateElement?.parentElement === rows) {
+      this.#emptyStateElement.textContent = nextText
+      return
+    }
     const emptyState = rows.ownerDocument.createElement("div")
     emptyState.style.opacity = "0.75"
     emptyState.style.fontSize = "11px"
     emptyState.style.padding = "6px 0"
-    emptyState.textContent = rowFilter.active
-      ? `No rows match “${this.#rowFilterQuery.trim()}”.`
-      : "No layer rows available."
+    emptyState.textContent = nextText
+    this.#emptyStateElement = emptyState
     rows.appendChild(emptyState)
   }
 
@@ -1986,68 +2258,107 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     ownerDocument: Document,
     rowFilter: ReturnType<typeof buildSidepanelVisibleRowTreeResult>,
   ): void {
-    const controls = ownerDocument.createElement("div")
-    controls.style.display = "flex"
-    controls.style.alignItems = "center"
-    controls.style.gap = "6px"
-    controls.style.marginBottom = "6px"
+    const reuseFilter =
+      this.#filterSection?.parentElement === container &&
+      this.#filterControlsRow?.parentElement === this.#filterSection &&
+      this.#filterInput?.parentElement === this.#filterControlsRow
 
-    const searchInput = ownerDocument.createElement("input")
-    searchInput.type = "text"
-    searchInput.value = this.#rowFilterQuery
-    searchInput.placeholder = "Search layer rows"
-    searchInput.ariaLabel = "Search layer rows"
-    searchInput.spellcheck = false
-    searchInput.style.flex = "1"
-    searchInput.style.minWidth = "0"
-    searchInput.style.fontSize = "12px"
-    searchInput.style.padding = "3px 6px"
+    let section: HTMLDivElement
+    let controls: HTMLDivElement
+    let searchInput: HTMLInputElement
 
-    searchInput.addEventListener("click", (event) => {
-      event.stopPropagation()
-    })
-
-    searchInput.addEventListener("input", () => {
-      this.updateRowFilterQuery(searchInput.value, true)
-    })
-
-    searchInput.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault()
-        event.stopPropagation()
-        this.clearRowFilterAndFocusRows()
-        return
+    if (reuseFilter && this.#filterSection && this.#filterControlsRow && this.#filterInput) {
+      section = this.#filterSection
+      controls = this.#filterControlsRow
+      searchInput = this.#filterInput
+      if (searchInput.value !== this.#rowFilterQuery) {
+        searchInput.value = this.#rowFilterQuery
       }
+    } else {
+      section = ownerDocument.createElement("div")
+      controls = ownerDocument.createElement("div")
+      controls.style.display = "flex"
+      controls.style.alignItems = "center"
+      controls.style.gap = "6px"
+      controls.style.marginBottom = "6px"
 
-      event.stopPropagation()
-    })
+      searchInput = ownerDocument.createElement("input")
+      searchInput.type = "text"
+      searchInput.value = this.#rowFilterQuery
+      searchInput.placeholder = "Search layer rows"
+      searchInput.ariaLabel = "Search layer rows"
+      searchInput.spellcheck = false
+      searchInput.style.flex = "1"
+      searchInput.style.minWidth = "0"
+      searchInput.style.fontSize = "12px"
+      searchInput.style.padding = "3px 6px"
 
-    controls.appendChild(searchInput)
-
-    if (rowFilter.active) {
-      const clearButton = this.createToolbarButton(ownerDocument, "Clear filter", async () => {
-        this.updateRowFilterQuery("", true)
+      searchInput.addEventListener("click", (event) => {
+        event.stopPropagation()
       })
-      controls.appendChild(clearButton)
+
+      searchInput.addEventListener("input", () => {
+        this.updateRowFilterQuery(searchInput.value, true)
+      })
+
+      searchInput.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault()
+          event.stopPropagation()
+          this.clearRowFilterAndFocusRows()
+          return
+        }
+
+        event.stopPropagation()
+      })
+
+      controls.appendChild(searchInput)
+      section.appendChild(controls)
+      container.appendChild(section)
+
+      this.#filterSection = section
+      this.#filterControlsRow = controls
+      this.#filterInput = searchInput
+      this.#filterClearButton = null
+      this.#filterReviewScopeHint = null
     }
 
-    container.appendChild(controls)
-
     if (rowFilter.active) {
-      const reviewScopeHint = ownerDocument.createElement("div")
-      reviewScopeHint.style.opacity = "0.65"
-      reviewScopeHint.style.fontSize = "11px"
-      reviewScopeHint.style.marginBottom = "6px"
-      reviewScopeHint.textContent =
-        "Review scope only — move and toolbar commands still act on canonical selected rows."
-      container.appendChild(reviewScopeHint)
+      if (!this.#filterClearButton || this.#filterClearButton.parentElement !== controls) {
+        const clearButton = this.createToolbarButton(ownerDocument, "Clear filter", async () => {
+          this.updateRowFilterQuery("", true)
+        })
+        controls.appendChild(clearButton)
+        this.#filterClearButton = clearButton
+      }
+      if (!this.#filterReviewScopeHint || this.#filterReviewScopeHint.parentElement !== section) {
+        const reviewScopeHint = ownerDocument.createElement("div")
+        reviewScopeHint.style.opacity = "0.65"
+        reviewScopeHint.style.fontSize = "11px"
+        reviewScopeHint.style.marginBottom = "6px"
+        reviewScopeHint.textContent =
+          "Review scope only — move and toolbar commands still act on canonical selected rows."
+        section.appendChild(reviewScopeHint)
+        this.#filterReviewScopeHint = reviewScopeHint
+      }
+    } else {
+      if (this.#filterClearButton) {
+        this.#filterClearButton.remove()
+        this.#filterClearButton = null
+      }
+      if (this.#filterReviewScopeHint) {
+        this.#filterReviewScopeHint.remove()
+        this.#filterReviewScopeHint = null
+      }
     }
 
     if (this.#shouldAutofocusRowFilterInput) {
-      try {
-        searchInput.focus()
-      } catch {
-        // no-op; best-effort focus restoration for live filtering
+      if (ownerDocument.activeElement !== searchInput) {
+        try {
+          searchInput.focus()
+        } catch {
+          // no-op; best-effort focus restoration for live filtering
+        }
       }
 
       this.#shouldAutofocusRowFilterInput = false
@@ -2386,9 +2697,16 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private clearInteractiveBindings(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#filterSection = null
+    this.#filterControlsRow = null
+    this.#filterInput = null
+    this.#filterClearButton = null
+    this.#filterReviewScopeHint = null
+    this.#emptyStateElement = null
     this.#mountedToolbar = null
     this.#mountedQuickMove = null
     this.#mountedActions = undefined
+    this.#latestVisibleNodes = []
     this.#inlineRenameDomSession.clear()
     this.#contentRoot?.removeEventListener("keydown", this.#contentKeydownHandler)
     this.#contentRoot?.removeEventListener("focusout", this.#contentFocusOutHandler)
@@ -2665,6 +2983,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     renderedRow: RenderedRowPreviewState,
     activeDropHint: DragDropHint | null,
   ): void {
+    renderedRow.dirtyFromLivePreview = true
     const dropHintKind = resolveSidepanelRowDropHintKind(activeDropHint)
 
     applyRenderedRowPreviewShellState(renderedRow.row, {
@@ -2739,9 +3058,17 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private resetForViewContextBoundary(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#filterSection = null
+    this.#filterControlsRow = null
+    this.#filterInput = null
+    this.#filterClearButton = null
+    this.#filterReviewScopeHint = null
+    this.#emptyStateElement = null
+    this.#rowTreeRoot = null
     this.#mountedToolbar = null
     this.#mountedQuickMove = null
     this.#mountedActions = undefined
+    this.#latestVisibleNodes = []
     this.#inlineRenameDomSession.clear()
     this.#hostSelectionBridge.invalidatePendingSelectionMirror()
     this.cancelDeferredFocusRestore()
@@ -3539,23 +3866,24 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
   }
 
-  private renderNodes(
+  private reconcileNodesIntoContainer(
     container: HTMLElement,
     nodes: readonly LayerNode[],
-    visibleNodes: readonly LayerNode[],
-    currentSelectedNodes: readonly LayerNode[],
-    depth: number,
     selectedNodeIds: ReadonlySet<string>,
     actions: LayerManagerUiActions | undefined,
-    branchContext: DragDropBranchContext,
     matchKindByNodeId: ReadonlyMap<string, SidepanelFilterMatchKind>,
   ): void {
     const ownerDocument = container.ownerDocument
+    const currentInlineRenameState = this.#inlineRenameController.state
+    const nextEntries: ReconciledRowEntry<ReconciledRowMeta>[] = []
 
     renderSidepanelRowTree({
       nodes,
-      depth,
-      branchContext,
+      depth: 0,
+      branchContext: {
+        frameId: null,
+        groupPath: [],
+      },
       resolveNodeFrameId: (node, nodeBranchContext) =>
         this.resolveNodeFrameId(node, nodeBranchContext),
       visitNode: ({
@@ -3570,13 +3898,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           this.#dragDropController.dropHint?.nodeId === node.id
             ? this.#dragDropController.dropHint
             : null
-
-        const currentInlineRenameState = this.#inlineRenameController.state
-        const renameGeneration = this.#inlineRenameDomSession.generation
-        const canHandleRename = () =>
-          !this.#disposed &&
-          this.#inlineRenameDomSession.owns(renameGeneration, this.#host) &&
-          !!this.#contentRoot?.contains(row)
         const inlineRenameState: SidepanelInlineRenameRenderState | null =
           currentInlineRenameState?.nodeId === node.id ? currentInlineRenameState : null
         const selected = selectedNodeIds.has(node.id)
@@ -3587,184 +3908,251 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           this.#latestModel?.elementStateById,
         )
         const dropHintKind = resolveSidepanelRowDropHintKind(activeDropHint)
+        const dropHintLabel = activeDropHint
+          ? this.describeDropHint(activeDropHint, node, nodeDropTarget)
+          : null
         const rowDomId = this.resolveRowDomId(node.id)
-        const { row, renameInputForAutofocus } = renderSidepanelRow({
-          ownerDocument,
-          rowDomId,
+        const inlineRenameActive = inlineRenameState !== null
+
+        nextEntries.push({
           node,
+          rowDomId,
           depth: nodeDepth,
           selected,
           focused,
+          filterMatchKind,
+          nodeVisualState,
           dropHintKind,
-          dropHintLabel: activeDropHint
-            ? this.describeDropHint(activeDropHint, node, nodeDropTarget)
-            : null,
-          actions,
-          styleConfig: ROW_STYLE_CONFIG,
-          nodeVisualState,
-          filterMatchKind,
-          inlineRenameState,
-          onToggleExpanded: (targetNodeId) => {
-            actions?.toggleExpanded(targetNodeId)
+          dropHintLabel,
+          inlineRenameActive,
+          stamp: buildRowContentStamp({
+            node,
+            depth: nodeDepth,
+            nodeVisualState,
+            dropHintKind,
+            dropHintLabel,
+            inlineRenameActive,
+            hasActions: !!actions,
+          }),
+          meta: {
+            branchContext: nodeBranchContext,
+            siblingIndex,
+            nodeFrameId,
+            nodeDropTarget,
+            activeDropHint,
+            inlineRenameState,
           },
-          onInlineRenameDraftChange: (nextDraft) => {
-            if (canHandleRename()) this.updateInlineRenameDraft(nextDraft)
-          },
-          onInlineRenameCommit: (targetNodeId) => {
-            if (!actions || !canHandleRename()) {
-              return
-            }
-
-            runUiAction(
-              () => this.commitInlineRename(actions, targetNodeId),
-              (message) => this.notify(message),
-              "Rename failed",
-            )
-          },
-          onInlineRenameCancel: () => {
-            if (canHandleRename()) this.cancelInlineRename()
-          },
-          isInlineRenameActiveForNode: (targetNodeId) =>
-            canHandleRename() && this.#inlineRenameController.nodeId === targetNodeId,
-          onRenameNodeFromAction: (targetNodeId, initialValue) => {
-            this.beginInlineRenameFromInteraction(targetNodeId, initialValue)
-          },
-          createIconActionButton: (nextOwnerDocument, icon, action) =>
-            this.createIconActionButton(nextOwnerDocument, icon, action),
         })
+      },
+    })
 
-        const renderedRowPreviewState: RenderedRowPreviewState = {
-          row,
-          rowDomId,
-          node,
-          branchContext: nodeBranchContext,
-          siblingIndex,
-          selected,
-          filterMatchKind,
-          nodeVisualState,
-          dropHintAssistiveLabel: findRenderedRowDropHintAssistiveLabel(row),
-          dropHintIndicator: null,
-        }
-
-        this.#renderedRowPreviewStateByNodeId.set(node.id, renderedRowPreviewState)
-
-        if (activeDropHint) {
-          this.updateRenderedRowPreview(renderedRowPreviewState, activeDropHint)
-        }
-
-        if (actions) {
-          bindSidepanelRowInteractions({
-            row,
-            draggable: node.type !== "frame",
-            onRowClick: (event) => {
-              const previousFocusedNodeId = this.#focusedNodeId
-              this.activateKeyboardCapture()
-              this.#focusedNodeId = node.id
-              const liveSelectedNodes = this.#latestSelectionResolution
-                ? resolveCurrentSidepanelSelectionNodes(this.#latestSelectionResolution)
-                : currentSelectedNodes
-
-              const nextSelection = resolveRowClickSelection({
-                clickedNode: node,
-                visibleNodes,
-                currentSelectedNodes: liveSelectedNodes,
-                currentAnchorNodeId: this.#selectionAnchorNodeId,
-                fallbackAnchorNodeId: previousFocusedNodeId,
-                modifiers: {
-                  shiftKey: event.shiftKey,
-                  toggleKey: event.ctrlKey || event.metaKey,
-                },
-              })
-
-              this.applyResolvedRowSelectionGesture({
-                source: event.shiftKey
-                  ? "mouseRange"
-                  : event.ctrlKey || event.metaKey
-                    ? "mouseToggle"
-                    : "mouseClick",
-                ...nextSelection,
-              })
-
-              this.focusContentRootBestEffort()
-              this.requestFocusedRowReveal(node.id)
-              if (this.#latestModel) {
-                this.renderPanel(this.#latestModel, undefined, {
-                  previousFocusedNodeId,
-                  nextFocusedNodeId: node.id,
-                })
-              }
-            },
-            onRowDoubleClick: () => {
-              this.beginInlineRenameFromInteraction(node.id, node.label)
-            },
-            onDragStart: (event) => {
-              this.#dragDropController.startRowDrag({
-                node,
-                nodeFrameId,
-                branchGroupPath: nodeBranchContext.groupPath,
-                rowScope: nodeBranchContext,
-                siblingIndex,
-                dragEvent: event,
-              })
-            },
-            onDragEnd: () => {
-              this.#dragDropController.endRowDrag()
-            },
-            onDragEnter: (event) => {
-              this.#dragDropController.handleDragEnter(
-                node.id,
-                nodeDropTarget,
-                event,
-                this.resolveRowDragDropIntentOptions(row, node, event),
-              )
-            },
-            onDragOver: (event) => {
-              this.#dragDropController.handleDragOver(
-                node.id,
-                nodeDropTarget,
-                event,
-                this.resolveRowDragDropIntentOptions(row, node, event),
-              )
-            },
-            onDragLeave: (relatedTarget) => {
-              this.#dragDropController.handleDragLeave(
-                node.id,
-                !!(relatedTarget && row.contains(relatedTarget)),
-              )
-            },
-            onDrop: (event) => {
-              // Architecture seam note:
-              // Drag/drop emits reorder-or-reparent intent through UI actions only.
-              // The actual mutation path remains command facade -> executeIntent -> adapter.
-              void this.handleRowDrop(
-                actions,
-                node.id,
-                nodeDropTarget,
-                this.resolveRowDragDropIntentOptions(row, node, event),
-              )
-            },
-          })
-        }
-
-        container.appendChild(row)
-        if (renameInputForAutofocus) {
-          this.#inlineRenameDomSession.setInput(renameInputForAutofocus)
-        }
-
-        if (inlineRenameState?.shouldAutofocusInput && renameInputForAutofocus) {
-          try {
-            renameInputForAutofocus.focus()
-          } catch {
-            // no-op; best-effort autofocus
-          }
-
-          this.#inlineRenameController.markAutofocusHandled(node.id)
-        }
+    const renameGeneration = this.#inlineRenameDomSession.generation
+    reconcileRowTreeDom<ReconciledRowMeta, RenderedRowPreviewState>({
+      container,
+      ownerDocument,
+      nextEntries,
+      mountedByNodeId: this.#renderedRowPreviewStateByNodeId,
+      createRecord: (entry) =>
+        this.createRenderedRowRecord(ownerDocument, entry, actions, renameGeneration),
+      onReuseRecord: (record, entry) => {
+        record.branchContext = entry.meta.branchContext
+        record.siblingIndex = entry.meta.siblingIndex
+        record.renameInputForAutofocus = null
       },
     })
   }
 
+  private createRenderedRowRecord(
+    ownerDocument: Document,
+    entry: ReconciledRowEntry<ReconciledRowMeta>,
+    actions: LayerManagerUiActions | undefined,
+    renameGeneration: number,
+  ): RenderedRowPreviewState {
+    const nodeId = entry.node.id
+    const canHandleRename = () =>
+      !this.#disposed &&
+      this.#inlineRenameDomSession.owns(renameGeneration, this.#host) &&
+      !!this.#contentRoot?.contains(record.row)
+
+    const { row, renameInputForAutofocus, labelElement, metaHost, firstActionButton } =
+      renderSidepanelRow({
+        ownerDocument,
+        rowDomId: entry.rowDomId,
+        node: entry.node,
+        depth: entry.depth,
+        selected: entry.selected,
+        focused: entry.focused,
+        dropHintKind: entry.dropHintKind,
+        dropHintLabel: entry.dropHintLabel,
+        actions,
+        styleConfig: ROW_STYLE_CONFIG,
+        nodeVisualState: entry.nodeVisualState,
+        filterMatchKind: entry.filterMatchKind,
+        inlineRenameState: entry.meta.inlineRenameState,
+        onToggleExpanded: (targetNodeId) => {
+          this.#latestModel?.actions?.toggleExpanded(targetNodeId)
+        },
+        onInlineRenameDraftChange: (nextDraft) => {
+          if (canHandleRename()) this.updateInlineRenameDraft(nextDraft)
+        },
+        onInlineRenameCommit: (targetNodeId) => {
+          const liveActions = this.#latestModel?.actions
+          if (!liveActions || !canHandleRename()) {
+            return
+          }
+
+          runUiAction(
+            () => this.commitInlineRename(liveActions, targetNodeId),
+            (message) => this.notify(message),
+            "Rename failed",
+          )
+        },
+        onInlineRenameCancel: () => {
+          if (canHandleRename()) this.cancelInlineRename()
+        },
+        isInlineRenameActiveForNode: (targetNodeId) =>
+          canHandleRename() && this.#inlineRenameController.nodeId === targetNodeId,
+        onRenameNodeFromAction: (targetNodeId) => {
+          const liveNode =
+            this.#renderedRowPreviewStateByNodeId.get(targetNodeId)?.node ?? entry.node
+          this.beginInlineRenameFromInteraction(targetNodeId, liveNode.label)
+        },
+        createIconActionButton: (nextOwnerDocument, icon, action) =>
+          this.createIconActionButton(nextOwnerDocument, icon, action),
+      })
+
+    const record: RenderedRowPreviewState = {
+      row,
+      rowDomId: entry.rowDomId,
+      node: entry.node,
+      branchContext: entry.meta.branchContext,
+      siblingIndex: entry.meta.siblingIndex,
+      selected: entry.selected,
+      focused: entry.focused,
+      filterMatchKind: entry.filterMatchKind,
+      nodeVisualState: entry.nodeVisualState,
+      stamp: entry.stamp,
+      meta: entry.meta,
+      labelElement,
+      metaHost,
+      firstActionButton,
+      dirtyFromLivePreview: false,
+      renameInputForAutofocus,
+      dropHintAssistiveLabel: findRenderedRowDropHintAssistiveLabel(row),
+      dropHintIndicator: null,
+    }
+
+    if (entry.meta.activeDropHint) {
+      this.updateRenderedRowPreview(record, entry.meta.activeDropHint)
+    }
+
+    if (actions) {
+      bindSidepanelRowInteractions({
+        row,
+        draggable: entry.node.type !== "frame",
+        onRowClick: (event) => {
+          const liveNode = record.node
+          const previousFocusedNodeId = this.#focusedNodeId
+          this.activateKeyboardCapture()
+          this.#focusedNodeId = nodeId
+          const liveSelectedNodes = this.#latestSelectionResolution
+            ? resolveCurrentSidepanelSelectionNodes(this.#latestSelectionResolution)
+            : []
+
+          const nextSelection = resolveRowClickSelection({
+            clickedNode: liveNode,
+            visibleNodes: this.#latestVisibleNodes,
+            currentSelectedNodes: liveSelectedNodes,
+            currentAnchorNodeId: this.#selectionAnchorNodeId,
+            fallbackAnchorNodeId: previousFocusedNodeId,
+            modifiers: {
+              shiftKey: event.shiftKey,
+              toggleKey: event.ctrlKey || event.metaKey,
+            },
+          })
+
+          this.applyResolvedRowSelectionGesture({
+            source: event.shiftKey
+              ? "mouseRange"
+              : event.ctrlKey || event.metaKey
+                ? "mouseToggle"
+                : "mouseClick",
+            ...nextSelection,
+          })
+
+          this.focusContentRootBestEffort()
+          this.requestFocusedRowReveal(nodeId)
+          if (this.#latestModel) {
+            this.renderPanel(this.#latestModel, undefined, {
+              previousFocusedNodeId,
+              nextFocusedNodeId: nodeId,
+            })
+          }
+        },
+        onRowDoubleClick: () => {
+          this.beginInlineRenameFromInteraction(nodeId, record.node.label)
+        },
+        onDragStart: (event) => {
+          this.#dragDropController.startRowDrag({
+            node: record.node,
+            nodeFrameId: record.meta.nodeFrameId,
+            branchGroupPath: record.branchContext.groupPath,
+            rowScope: record.branchContext,
+            siblingIndex: record.siblingIndex,
+            dragEvent: event,
+          })
+        },
+        onDragEnd: () => {
+          this.#dragDropController.endRowDrag()
+        },
+        onDragEnter: (event) => {
+          this.#dragDropController.handleDragEnter(
+            nodeId,
+            record.meta.nodeDropTarget,
+            event,
+            this.resolveRowDragDropIntentOptions(row, record.node, event),
+          )
+        },
+        onDragOver: (event) => {
+          this.#dragDropController.handleDragOver(
+            nodeId,
+            record.meta.nodeDropTarget,
+            event,
+            this.resolveRowDragDropIntentOptions(row, record.node, event),
+          )
+        },
+        onDragLeave: (relatedTarget) => {
+          this.#dragDropController.handleDragLeave(
+            nodeId,
+            !!(relatedTarget && row.contains(relatedTarget)),
+          )
+        },
+        onDrop: (event) => {
+          const liveActions = this.#latestModel?.actions ?? actions
+          // Architecture seam note:
+          // Drag/drop emits reorder-or-reparent intent through UI actions only.
+          // The actual mutation path remains command facade -> executeIntent -> adapter.
+          void this.handleRowDrop(
+            liveActions,
+            nodeId,
+            record.meta.nodeDropTarget,
+            this.resolveRowDragDropIntentOptions(row, record.node, event),
+          )
+        },
+      })
+    }
+
+    return record
+  }
+
   private createIconNode(ownerDocument: Document, iconName: string, fallbackLabel: string): Node {
+    let docCache = this.#iconTemplateCache.get(ownerDocument)
+    const cacheKey = `${iconName}:${ICON_SIZE_PX}`
+    const cachedTemplate = docCache?.get(cacheKey)
+    if (cachedTemplate) {
+      return cachedTemplate.cloneNode(true)
+    }
+
     const excalidrawLikeIcon = createExcalidrawLikeIconNode(
       ownerDocument,
       iconName,
@@ -3772,6 +4160,14 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       ICON_SIZE_PX,
     )
     if (excalidrawLikeIcon) {
+      if (typeof excalidrawLikeIcon.cloneNode === "function") {
+        if (!docCache) {
+          docCache = new Map<string, Node>()
+          this.#iconTemplateCache.set(ownerDocument, docCache)
+        }
+        docCache.set(cacheKey, excalidrawLikeIcon)
+        return excalidrawLikeIcon.cloneNode(true)
+      }
       return excalidrawLikeIcon
     }
 

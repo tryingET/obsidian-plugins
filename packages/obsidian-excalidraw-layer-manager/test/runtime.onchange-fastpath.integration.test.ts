@@ -134,23 +134,32 @@ describe("Runtime onChange semantic fast path", () => {
     expect(h.treeRoot()).toBe(mountedTree)
     expect([...h.runtime.getSnapshot().selectedIds]).toEqual(["c"])
 
-    // 4. Real element mutation (label rename / opacity / lock) -> full rebuild triggers immediately.
+    // 4. Real element mutation (label rename / opacity / lock) reconciles only the mutated row in place.
+    const rowsBeforeRename = getInteractiveRows(h.root())
+    const rowABefore = rowsBeforeRename[2]
+    const rowBBefore = rowsBeforeRename[1]
     const firstEl = h.elements[0]
-    if (!firstEl) throw new Error("Expected element.")
+    if (!firstEl || !rowABefore || !rowBBefore) throw new Error("Expected elements and rows.")
     firstEl.customData = { lmx: { label: "Renamed A" } }
     await h.emitOnChange()
-    expect(h.treeRoot()).not.toBe(mountedTree)
+    expect(h.treeRoot()).toBe(mountedTree)
+    const rowsAfterRename = getInteractiveRows(h.root())
+    expect(rowsAfterRename[2]).not.toBe(rowABefore)
+    expect((rowsAfterRename[2] as unknown as { ariaLabel?: string }).ariaLabel).toContain(
+      "Renamed A",
+    )
+    expect(rowsAfterRename[1]).toBe(rowBBefore)
 
-    // 5. Explicit runtime.refresh() ALWAYS runs full rebuild even when elements are unchanged.
-    const afterRenameTree = h.treeRoot()
+    // 5. Explicit runtime.refresh() ALWAYS bypasses the onChange no-op skip and advances snapshot version.
+    const versionBeforeExplicit = h.runtime.getSnapshot().version
     h.runtime.refresh()
-    expect(h.treeRoot()).not.toBe(afterRenameTree)
+    expect(h.runtime.getSnapshot().version).toBeGreaterThan(versionBeforeExplicit)
 
-    // 6. Settings change triggers full rebuild.
-    const afterExplicitTree = h.treeRoot()
+    // 6. Settings change is never skipped by the unchanged-scene fast path.
+    const versionBeforeSettings = h.runtime.getSnapshot().version
     h.setSettings({ group_freedraw: { value: false } })
     await h.emitOnChange()
-    expect(h.treeRoot()).not.toBe(afterExplicitTree)
+    expect(h.runtime.getSnapshot().version).toBeGreaterThan(versionBeforeSettings)
 
     h.runtime.dispose()
   })

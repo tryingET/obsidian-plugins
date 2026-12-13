@@ -345,6 +345,13 @@ export const createLayerManagerRuntime = (
       endInteraction,
     },
     () => {
+      if (lastRenderedLiveState) {
+        lastRenderedLiveState = {
+          ...lastRenderedLiveState,
+          expandedNodeIds: new Set(controller.getExpandedNodeIds()),
+        }
+        return
+      }
       refresh()
     },
   )

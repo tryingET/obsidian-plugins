@@ -209,9 +209,50 @@ export class FakeDomElement {
   }
 
   appendChild(child: FakeDomElement): FakeDomElement {
+    if (child.parentElement) {
+      child.remove()
+    }
     child.parentElement = this
     this.#children.push(child)
     return child
+  }
+
+  insertBefore(newChild: FakeDomElement, referenceChild: FakeDomElement | null): FakeDomElement {
+    if (newChild === referenceChild) {
+      return newChild
+    }
+    if (newChild.parentElement) {
+      newChild.remove()
+    }
+    newChild.parentElement = this
+    if (!referenceChild) {
+      this.#children.push(newChild)
+      return newChild
+    }
+    const index = this.#children.indexOf(referenceChild)
+    if (index < 0) {
+      this.#children.push(newChild)
+      return newChild
+    }
+    this.#children.splice(index, 0, newChild)
+    return newChild
+  }
+
+  replaceChild(newChild: FakeDomElement, oldChild: FakeDomElement): FakeDomElement {
+    if (newChild === oldChild) {
+      return oldChild
+    }
+    const index = this.#children.indexOf(oldChild)
+    if (index < 0) {
+      throw new Error("replaceChild: oldChild is not a child of this node")
+    }
+    if (newChild.parentElement) {
+      newChild.remove()
+    }
+    newChild.parentElement = this
+    oldChild.parentElement = null
+    this.#children.splice(index, 1, newChild)
+    return oldChild
   }
 
   remove(): void {

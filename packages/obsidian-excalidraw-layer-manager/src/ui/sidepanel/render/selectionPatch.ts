@@ -32,6 +32,7 @@ interface SelectionPatchMountedRow {
   readonly rowDomId: string
   readonly node: LayerNode
   selected: boolean
+  focused?: boolean
   readonly filterMatchKind: SidepanelFilterMatchKind
   readonly nodeVisualState: SidepanelRowVisualState
 }
@@ -250,9 +251,11 @@ export function patchSelection(input: {
   if (prevFocusId !== nextFocusId) {
     if (prevFocusView) {
       paintRowFocus(prevFocusView.row, false)
+      prevFocusView.focused = false
     }
     if (nextFocusView) {
       paintRowFocus(nextFocusView.row, true)
+      nextFocusView.focused = true
       setTreeActiveDescendant(tree, nextFocusView.rowDomId)
     } else {
       setTreeActiveDescendant(tree, null)

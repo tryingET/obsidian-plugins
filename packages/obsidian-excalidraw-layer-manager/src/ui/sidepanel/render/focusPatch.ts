@@ -16,6 +16,7 @@ interface MountedRow {
   readonly rowDomId: string
   readonly node: LayerNode
   readonly selected: boolean
+  focused?: boolean
   readonly nodeVisualState: SidepanelRowVisualState
 }
 
@@ -94,7 +95,9 @@ export function patchFocus(
   }
 
   paintRowFocus(previous, false)
+  previousView.focused = false
   paintRowFocus(next, true)
+  nextView.focused = true
   setTreeActiveDescendant(tree, next.id)
   return true
 }

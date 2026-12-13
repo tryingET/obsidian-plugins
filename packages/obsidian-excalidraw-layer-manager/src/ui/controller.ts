@@ -63,6 +63,36 @@ type ElementIdsActionResolution =
       readonly outcome: ExecuteIntentOutcome
     }
 
+const applyExpandedNodeIdsToTree = (
+  nodes: readonly LayerNode[],
+  expandedNodeIds: ReadonlySet<string>,
+  updatedNodes: Map<string, LayerNode>,
+): readonly LayerNode[] => {
+  let anyChanged = false
+  const nextNodes = nodes.map((node) => {
+    const nextExpanded = expandedNodeIds.has(node.id)
+    const nextChildren =
+      node.children.length > 0
+        ? applyExpandedNodeIdsToTree(node.children, expandedNodeIds, updatedNodes)
+        : node.children
+
+    if (nextExpanded === node.isExpanded && nextChildren === node.children) {
+      return node
+    }
+
+    anyChanged = true
+    const nextNode: LayerNode = {
+      ...node,
+      isExpanded: nextExpanded,
+      children: nextChildren,
+    }
+    updatedNodes.set(nextNode.id, nextNode)
+    return nextNode
+  })
+
+  return anyChanged ? nextNodes : nodes
+}
+
 export class LayerManagerController {
   readonly #store: LayerManagerStore
   readonly #renderer: LayerManagerRenderer
@@ -320,7 +350,27 @@ export class LayerManagerController {
   toggleExpanded(nodeId: string): void {
     this.#suppressNextStoreRender = true
     this.#store.toggleExpanded(nodeId)
+    if (this.#latestTree.length === 0) {
+      this.#onExpandedStateChanged()
+      return
+    }
+
+    const updatedNodes = new Map<string, LayerNode>()
+    const nextTree = applyExpandedNodeIdsToTree(
+      this.#latestTree,
+      this.getExpandedNodeIds(),
+      updatedNodes,
+    )
+    if (nextTree !== this.#latestTree) {
+      this.#latestTree = nextTree
+      const nextNodeById = new Map(this.#latestNodeById)
+      for (const [id, nextNode] of updatedNodes) {
+        nextNodeById.set(id, nextNode)
+      }
+      this.#latestNodeById = nextNodeById
+    }
     this.#onExpandedStateChanged()
+    this.render()
   }
 
   getExpandedNodeIds(): ReadonlySet<string> {
