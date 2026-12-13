@@ -62,6 +62,7 @@ export interface RenderViewModel {
 export interface LayerManagerRenderer {
   render(model: RenderViewModel): void
   renderSelectionUpdate?(model: RenderViewModel): void
+  hasMatchingRenderedSelection?(selectedIds: ReadonlySet<string>): boolean
   notify?(message: string): void
   dispose?(): void
 }

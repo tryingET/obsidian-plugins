@@ -7,6 +7,7 @@ import type {
   CreateGroupFromNodeIdsInput,
   ElementVisualState,
   LayerManagerRenderer,
+  LayerManagerUiActions,
   RenderViewModel,
   ReorderRelativeToNodeIdsInput,
   ReparentFromNodeIdsInput,
@@ -75,6 +76,7 @@ export class LayerManagerController {
   #latestSelectedIds: ReadonlySet<string> = new Set()
   #latestElementStateById: ReadonlyMap<string, ElementVisualState> = new Map()
   #commandFacade: LayerManagerCommandFacade | null = null
+  #cachedUiActions: LayerManagerUiActions | null = null
   #suppressNextStoreRender = false
 
   readonly #beginInteractionAction = (): void => {
@@ -285,8 +287,33 @@ export class LayerManagerController {
     this.render()
   }
 
+  setSelection(sceneVersion: number, selectedIds: ReadonlySet<string>): void {
+    this.#latestVersion = sceneVersion
+    this.#latestSelectedIds = selectedIds
+    const model = this.buildRenderViewModel()
+    if (this.#renderer.renderSelectionUpdate) {
+      this.#renderer.renderSelectionUpdate(model)
+      return
+    }
+    this.#renderer.render(model)
+  }
+
   setCommandFacade(commandFacade: LayerManagerCommandFacade): void {
     this.#commandFacade = commandFacade
+    this.#cachedUiActions = {
+      beginInteraction: this.#beginInteractionAction,
+      endInteraction: this.#endInteractionAction,
+      toggleExpanded: this.#toggleExpandedAction,
+      toggleVisibilityNode: this.#toggleVisibilityNodeAction,
+      toggleLockNode: this.#toggleLockNodeAction,
+      renameNode: this.#renameNodeAction,
+      deleteNode: this.#deleteNodeAction,
+      createGroupFromNodeIds: this.#createGroupFromNodeIdsAction,
+      reorderFromNodeIds: this.#reorderFromNodeIdsAction,
+      reorderRelativeToNodeIds: this.#reorderRelativeToNodeIdsAction,
+      reparentFromNodeIds: this.#reparentFromNodeIdsAction,
+      commands: commandFacade,
+    }
     this.render()
   }
 
@@ -443,7 +470,7 @@ export class LayerManagerController {
     }
   }
 
-  private render(): void {
+  private buildRenderViewModel(): RenderViewModel {
     const model: RenderViewModel = {
       tree: this.#latestTree,
       selectedIds: this.#latestSelectedIds,
@@ -451,30 +478,20 @@ export class LayerManagerController {
       elementStateById: this.#latestElementStateById,
     }
 
-    if (this.#commandFacade) {
-      this.#renderer.render({
+    if (this.#cachedUiActions) {
+      return {
         ...model,
         // Architecture seam note:
         // renderer actions are intent-only entry points; command execution stays behind
         // facade -> executeIntent -> adapter preflight/apply.
-        actions: {
-          beginInteraction: this.#beginInteractionAction,
-          endInteraction: this.#endInteractionAction,
-          toggleExpanded: this.#toggleExpandedAction,
-          toggleVisibilityNode: this.#toggleVisibilityNodeAction,
-          toggleLockNode: this.#toggleLockNodeAction,
-          renameNode: this.#renameNodeAction,
-          deleteNode: this.#deleteNodeAction,
-          createGroupFromNodeIds: this.#createGroupFromNodeIdsAction,
-          reorderFromNodeIds: this.#reorderFromNodeIdsAction,
-          reorderRelativeToNodeIds: this.#reorderRelativeToNodeIdsAction,
-          reparentFromNodeIds: this.#reparentFromNodeIdsAction,
-          commands: this.#commandFacade,
-        },
-      })
-      return
+        actions: this.#cachedUiActions,
+      }
     }
 
-    this.#renderer.render(model)
+    return model
+  }
+
+  private render(): void {
+    this.#renderer.render(this.buildRenderViewModel())
   }
 }

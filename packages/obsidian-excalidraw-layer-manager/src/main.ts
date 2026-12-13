@@ -1,8 +1,10 @@
 import type { EaLike, ObsidianAppLike } from "./adapter/excalidraw-types.js"
 import { type ApplyPatchOutcome, readSnapshot } from "./adapter/excalidrawAdapter.js"
 import { buildLayerTree } from "./domain/treeBuilder.js"
+import type { ElementDTO } from "./model/entities.js"
 import { buildSceneIndexes } from "./model/indexes.js"
 import type { ScenePatch } from "./model/patch.js"
+import type { LayerManagerSettings } from "./model/settings.js"
 import type { SceneSnapshot } from "./model/snapshot.js"
 import {
   createLayerManagerCommandFacade,
@@ -10,6 +12,11 @@ import {
 } from "./runtime/commandFacade.js"
 import type { CommandPlanner, ExecuteIntentOutcome } from "./runtime/intentExecution.js"
 import { createRuntimeLifecycleActor } from "./runtime/runtimeLifecycleMachine.js"
+import {
+  areLayerManagerSettingsEqual,
+  areNormalizedElementsEqual,
+  areStringSetsEqual,
+} from "./runtime/snapshotEquivalence.js"
 import { LayerManagerController } from "./ui/controller.js"
 import { createExcalidrawSidepanelRenderer } from "./ui/excalidrawSidepanelRenderer.js"
 import { ConsoleRenderer, type LayerManagerRenderer } from "./ui/renderer.js"
@@ -316,6 +323,19 @@ export const createLayerManagerRuntime = (
           throw error
         }
       },
+      renderSelectionUpdate: (model) => {
+        if (!initialized || disposed) return
+        try {
+          if (renderer.renderSelectionUpdate) {
+            renderer.renderSelectionUpdate(model)
+          } else {
+            renderer.render(model)
+          }
+        } catch (error) {
+          lifecycleFailure = { error }
+          throw error
+        }
+      },
       notify: (message) => renderer.notify?.(message),
     },
     undefined,
@@ -330,6 +350,15 @@ export const createLayerManagerRuntime = (
   )
 
   let selectedIdsHintFromOnChange: ReadonlySet<string> | null = null
+  let hasExplicitRefreshPending = false
+  let lastRenderedLiveState: {
+    readonly elements: readonly ElementDTO[]
+    readonly settings: LayerManagerSettings
+    readonly expandedNodeIds: ReadonlySet<string>
+    readonly bindingKey: string
+    readonly sceneApi: unknown
+    readonly currentTargetView: unknown
+  } | null = null
 
   const reconcileHostContext = (
     signal: SidepanelHostPrimarySignal,
@@ -358,31 +387,43 @@ export const createLayerManagerRuntime = (
 
     if (result.changed || previousBindingKey !== result.snapshot.bindingKey) {
       selectedIdsHintFromOnChange = null
+      lastRenderedLiveState = null
+    }
+    if (hostContextSnapshot.state !== "live") {
+      lastRenderedLiveState = null
     }
 
     return result
   }
 
-  const renderSnapshot = (nextSnapshot: SceneSnapshot): void => {
+  const resolveSnapshotSelectionIds = (nextSnapshot: SceneSnapshot): ReadonlySet<string> => {
+    if (hostContextSnapshot.state !== "live") {
+      return new Set<string>()
+    }
+    if (!selectedIdsHintFromOnChange) {
+      return nextSnapshot.selectedIds
+    }
     const elementIds = new Set(nextSnapshot.elements.map((element) => element.id))
+    return new Set([...selectedIdsHintFromOnChange].filter((id) => elementIds.has(id)))
+  }
 
-    const resolvedSelectedIds =
-      hostContextSnapshot.state !== "live"
-        ? new Set<string>()
-        : selectedIdsHintFromOnChange
-          ? new Set([...selectedIdsHintFromOnChange].filter((id) => elementIds.has(id)))
-          : nextSnapshot.selectedIds
+  const renderSnapshot = (
+    nextSnapshot: SceneSnapshot,
+    preResolvedSelectedIds?: ReadonlySet<string>,
+  ): void => {
+    const resolvedSelectedIds = preResolvedSelectedIds ?? resolveSnapshotSelectionIds(nextSnapshot)
 
     snapshot = {
       ...nextSnapshot,
       selectedIds: resolvedSelectedIds,
     }
 
+    const expandedNodeIds = controller.getExpandedNodeIds()
     const indexes = buildSceneIndexes(nextSnapshot)
     const tree = buildLayerTree(
       {
         elements: nextSnapshot.elements,
-        expandedNodeIds: controller.getExpandedNodeIds(),
+        expandedNodeIds,
         groupFreedraw: nextSnapshot.settings.groupFreedraw,
       },
       indexes,
@@ -402,6 +443,17 @@ export const createLayerManagerRuntime = (
     )
 
     controller.setTree(tree, nextSnapshot.version, resolvedSelectedIds, elementStateById)
+    lastRenderedLiveState =
+      !hostFocusReleased && hostContextSnapshot.state === "live"
+        ? {
+            elements: nextSnapshot.elements,
+            settings: nextSnapshot.settings,
+            expandedNodeIds: new Set(expandedNodeIds),
+            bindingKey: hostContextSnapshot.bindingKey,
+            sceneApi: hostContextSnapshot.sceneApi,
+            currentTargetView: hostContextSnapshot.currentTargetView,
+          }
+        : null
   }
 
   const clearSceneChangeSubscription = (): void => {
@@ -787,15 +839,54 @@ export const createLayerManagerRuntime = (
       return
     }
 
+    const allowExternalFastPath = !hasExplicitRefreshPending
+    hasExplicitRefreshPending = false
+
     reconcileHostContext("manual")
     const nextSnapshot = hostFocusReleased
       ? { ...snapshot, version: snapshot.version + 1, elements: [], selectedIds: new Set<string>() }
       : readSnapshot(ea)
     reconcileHostContext("manual")
-    renderSnapshot({
-      ...nextSnapshot,
-      version: Math.max(nextSnapshot.version, snapshot.version + 1),
-    })
+
+    const resolvedSelectedIds = resolveSnapshotSelectionIds(nextSnapshot)
+    if (
+      allowExternalFastPath &&
+      !hostFocusReleased &&
+      hostContextSnapshot.state === "live" &&
+      lastRenderedLiveState !== null &&
+      lastRenderedLiveState.bindingKey === hostContextSnapshot.bindingKey &&
+      lastRenderedLiveState.sceneApi === hostContextSnapshot.sceneApi &&
+      lastRenderedLiveState.currentTargetView === hostContextSnapshot.currentTargetView &&
+      areLayerManagerSettingsEqual(lastRenderedLiveState.settings, nextSnapshot.settings) &&
+      areStringSetsEqual(lastRenderedLiveState.expandedNodeIds, controller.getExpandedNodeIds()) &&
+      areNormalizedElementsEqual(lastRenderedLiveState.elements, nextSnapshot.elements)
+    ) {
+      if (
+        areStringSetsEqual(snapshot.selectedIds, resolvedSelectedIds) &&
+        (renderer.hasMatchingRenderedSelection?.(resolvedSelectedIds) ?? true)
+      ) {
+        subscribeToSceneChanges()
+        return
+      }
+
+      const nextVersion = Math.max(nextSnapshot.version, snapshot.version + 1)
+      snapshot = {
+        ...snapshot,
+        version: nextVersion,
+        selectedIds: resolvedSelectedIds,
+      }
+      controller.setSelection(nextVersion, resolvedSelectedIds)
+      subscribeToSceneChanges()
+      return
+    }
+
+    renderSnapshot(
+      {
+        ...nextSnapshot,
+        version: Math.max(nextSnapshot.version, snapshot.version + 1),
+      },
+      resolvedSelectedIds,
+    )
     subscribeToSceneChanges()
   }
 
@@ -804,6 +895,7 @@ export const createLayerManagerRuntime = (
     renderLatestSnapshot,
   })
   const refresh = (): void => {
+    hasExplicitRefreshPending = true
     sendLifecycleEvent({ type: "REFRESH_REQUEST" })
     if (lifecycleFailure) throw lifecycleFailure.error
   }

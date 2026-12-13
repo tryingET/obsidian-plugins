@@ -1052,6 +1052,22 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.renderPanel(model)
   }
 
+  hasMatchingRenderedSelection(selectedIds: ReadonlySet<string>): boolean {
+    if (this.#disposed || this.#hostSelectionBridge.hasPendingSelectionMirror()) {
+      return false
+    }
+    const renderedIds = this.#latestSelectionResolution?.selection.elementIds
+    if (!renderedIds || renderedIds.length !== selectedIds.size) {
+      return false
+    }
+    for (const id of renderedIds) {
+      if (!selectedIds.has(id)) {
+        return false
+      }
+    }
+    return true
+  }
+
   private renderPanel(
     model: RenderViewModel,
     move?: FocusMove,
