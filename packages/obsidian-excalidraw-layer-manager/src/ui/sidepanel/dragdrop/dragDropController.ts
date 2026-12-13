@@ -4,10 +4,13 @@ import { didInteractionApply } from "../../interactionOutcome.js"
 import type { LayerManagerUiActions } from "../../renderer.js"
 import type { StructuralMoveSelection } from "../selection/structuralMoveSelection.js"
 
-export interface DragDropBranchContext {
-  readonly frameId: string | null
-  readonly groupPath: readonly string[]
-}
+import {
+  type DragDropBranchContext,
+  resolveDraggedPositions,
+  resolveStructuralNodePosition,
+} from "./structuralPositions.js"
+
+export type { DragDropBranchContext } from "./structuralPositions.js"
 
 interface DraggedNodeState {
   readonly nodeId: string
@@ -95,13 +98,6 @@ interface StartRowDragInput {
   readonly dragEvent: DragEvent
 }
 
-interface StructuralNodePosition {
-  readonly node: LayerNode
-  readonly branchContext: DragDropBranchContext
-  readonly siblingIndex: number
-  readonly nodeFrameId: string | null
-}
-
 type QualifiedDropResolution =
   | {
       readonly status: "notReady"
@@ -137,49 +133,6 @@ const haveSamePath = (left: readonly string[], right: readonly string[]): boolea
 
 const haveSameScope = (left: DragDropBranchContext, right: DragDropBranchContext): boolean => {
   return left.frameId === right.frameId && haveSamePath(left.groupPath, right.groupPath)
-}
-
-const resolveStructuralNodePosition = (
-  nodes: readonly LayerNode[],
-  targetNodeId: string,
-  branchContext: DragDropBranchContext,
-  resolveNodeFrameId: (node: LayerNode, branchContext: DragDropBranchContext) => string | null,
-): StructuralNodePosition | null => {
-  for (const [siblingIndex, node] of nodes.entries()) {
-    const nodeFrameId = resolveNodeFrameId(node, branchContext)
-    if (node.id === targetNodeId) {
-      return {
-        node,
-        branchContext,
-        siblingIndex,
-        nodeFrameId,
-      }
-    }
-
-    if (node.children.length === 0) {
-      continue
-    }
-
-    const childBranchContext: DragDropBranchContext = {
-      frameId: nodeFrameId,
-      groupPath:
-        node.type === "group" && node.groupId
-          ? [...branchContext.groupPath, node.groupId]
-          : branchContext.groupPath,
-    }
-
-    const nestedMatch = resolveStructuralNodePosition(
-      node.children,
-      targetNodeId,
-      childBranchContext,
-      resolveNodeFrameId,
-    )
-    if (nestedMatch) {
-      return nestedMatch
-    }
-  }
-
-  return null
 }
 
 export class SidepanelDragDropController {
@@ -601,24 +554,12 @@ export class SidepanelDragDropController {
       return dragged
     }
 
-    const positions: StructuralNodePosition[] = []
-    for (const nodeId of dragged.nodeIds) {
-      const position = resolveStructuralNodePosition(
-        structuralTree,
-        nodeId,
-        {
-          frameId: null,
-          groupPath: [],
-        },
-        (node, branchContext) => this.resolveNodeFrameId(node, branchContext),
-      )
-
-      if (!position) {
-        return null
-      }
-
-      positions.push(position)
-    }
+    const positions = resolveDraggedPositions(
+      structuralTree,
+      dragged.nodeIds,
+      (node, branchContext) => this.resolveNodeFrameId(node, branchContext),
+    )
+    if (!positions) return null
 
     const primaryPosition =
       positions.find((position) => position.node.id === dragged.nodeId) ?? positions[0] ?? null
@@ -676,10 +617,6 @@ export class SidepanelDragDropController {
     const position = resolveStructuralNodePosition(
       structuralTree,
       targetNodeId,
-      {
-        frameId: null,
-        groupPath: [],
-      },
       (node, branchContext) => this.resolveNodeFrameId(node, branchContext),
     )
     if (!position) {
