@@ -54,6 +54,7 @@ interface SidepanelFocusOwnershipCoordinatorOptions {
   readonly nowMs?: () => number
   readonly focusOutSuppressionWindowMs: number
   readonly keyboardStickyCaptureMs: number
+  readonly onDomFocus?: () => void
 }
 
 interface HandleContentFocusOutInput {
@@ -269,8 +270,10 @@ export const createFocusOwnershipActor = (input: FocusOwnershipMachineInput) => 
 
 export class SidepanelFocusOwnershipCoordinator {
   readonly #actor: ReturnType<typeof createFocusOwnershipActor>
+  readonly #onDomFocus: (() => void) | undefined
 
   constructor(options: SidepanelFocusOwnershipCoordinatorOptions) {
+    this.#onDomFocus = options.onDomFocus
     this.#actor = createFocusOwnershipActor({
       nowMs: options.nowMs ?? Date.now,
       focusOutSuppressionWindowMs: options.focusOutSuppressionWindowMs,
@@ -369,6 +372,7 @@ export class SidepanelFocusOwnershipCoordinator {
       return
     }
 
+    this.#onDomFocus?.()
     focusElementWithoutScroll(contentRoot)
   }
 

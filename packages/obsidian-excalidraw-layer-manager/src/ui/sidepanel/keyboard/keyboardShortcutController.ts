@@ -54,6 +54,20 @@ const normalizeKeyboardKey = (key: string): string => {
   return key.length === 1 ? key.toLowerCase() : key
 }
 
+const findVisibleNodeIndex = (nodes: readonly LayerNode[], targetId: string | null): number => {
+  if (!targetId) {
+    return -1
+  }
+
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (nodes[index]?.id === targetId) {
+      return index
+    }
+  }
+
+  return -1
+}
+
 const isSpaceShortcutEvent = (event: KeyboardEvent): boolean => {
   return (
     event.code === "Space" || event.key === " " || event.key === "Space" || event.key === "Spacebar"
@@ -67,6 +81,7 @@ interface SidepanelKeyboardShortcutControllerHost {
   getFocusedNodeId: () => string | null
   setFocusedNodeIdSilently: (nodeId: string | null) => void
   setFocusedNode: (nodeId: string | null) => void
+  navigateFocus?: (nodeId: string, context: KeyboardShortcutContext) => void
 
   getInlineRenameNodeId: () => string | null
   beginInlineRename: (nodeId: string, initialValue: string) => void
@@ -79,6 +94,7 @@ interface SidepanelKeyboardShortcutControllerHost {
   ) => void
   setSelectionAnchorNodeId?: (nodeId: string | null) => void
   applyResolvedRowSelection?: (input: RowSelectionGesture) => void
+  applyRowSelectionGesture?: (input: RowSelectionGesture, nextFocusedNodeId?: string | null) => void
   mirrorSelectionToHost?: (elementIds: readonly string[]) => void
   getPageNavigationStep?: () => number
   ensureHostViewContext: () => boolean
@@ -505,27 +521,32 @@ export class SidepanelKeyboardShortcutController {
     })
   }
 
+  private navigate(context: KeyboardShortcutContext, nodeId: string | null): void {
+    if (nodeId && this.#host.navigateFocus) this.#host.navigateFocus(nodeId, context)
+    else this.#host.setFocusedNode(nodeId)
+  }
+
   private moveFocusedNode(context: KeyboardShortcutContext, delta: -1 | 1): void {
-    if (context.visibleNodes.length === 0) {
+    const visibleNodes = context.visibleNodes
+    if (visibleNodes.length === 0) {
       this.#host.setFocusedNodeIdSilently(null)
       return
     }
 
-    const visibleNodeIds = context.visibleNodes.map((node) => node.id)
     const currentFocusedNodeId = this.#host.getFocusedNodeId()
-    const currentIndex = currentFocusedNodeId ? visibleNodeIds.indexOf(currentFocusedNodeId) : -1
+    const currentIndex = findVisibleNodeIndex(visibleNodes, currentFocusedNodeId)
 
     if (currentIndex === -1) {
-      const fallbackIndex = delta > 0 ? 0 : visibleNodeIds.length - 1
-      const fallbackNodeId = visibleNodeIds[fallbackIndex] ?? null
+      const fallbackIndex = delta > 0 ? 0 : visibleNodes.length - 1
+      const fallbackNodeId = visibleNodes[fallbackIndex]?.id ?? null
       this.#host.setFocusedNode(fallbackNodeId)
       return
     }
 
-    const boundedNextIndex = Math.min(visibleNodeIds.length - 1, Math.max(0, currentIndex + delta))
+    const boundedNextIndex = Math.min(visibleNodes.length - 1, Math.max(0, currentIndex + delta))
 
-    const nextFocusedNodeId = visibleNodeIds[boundedNextIndex] ?? null
-    this.#host.setFocusedNode(nextFocusedNodeId)
+    const nextFocusedNodeId = visibleNodes[boundedNextIndex]?.id ?? null
+    this.navigate(context, nextFocusedNodeId)
   }
 
   private moveFocusedNodeToBoundary(
@@ -539,34 +560,34 @@ export class SidepanelKeyboardShortcutController {
 
     const targetIndex = boundary === "start" ? 0 : context.visibleNodes.length - 1
     const targetNodeId = context.visibleNodes[targetIndex]?.id ?? null
-    this.#host.setFocusedNode(targetNodeId)
+    this.navigate(context, targetNodeId)
   }
 
   private moveFocusedNodeByPage(context: KeyboardShortcutContext, direction: -1 | 1): void {
-    if (context.visibleNodes.length === 0) {
+    const visibleNodes = context.visibleNodes
+    if (visibleNodes.length === 0) {
       this.#host.setFocusedNodeIdSilently(null)
       return
     }
 
-    const visibleNodeIds = context.visibleNodes.map((node) => node.id)
     const currentFocusedNodeId = this.#host.getFocusedNodeId()
-    const currentIndex = currentFocusedNodeId ? visibleNodeIds.indexOf(currentFocusedNodeId) : -1
+    const currentIndex = findVisibleNodeIndex(visibleNodes, currentFocusedNodeId)
 
     if (currentIndex === -1) {
-      const fallbackIndex = direction > 0 ? 0 : visibleNodeIds.length - 1
-      const fallbackNodeId = visibleNodeIds[fallbackIndex] ?? null
+      const fallbackIndex = direction > 0 ? 0 : visibleNodes.length - 1
+      const fallbackNodeId = visibleNodes[fallbackIndex]?.id ?? null
       this.#host.setFocusedNode(fallbackNodeId)
       return
     }
 
     const step = this.resolvePageNavigationStep(context)
     const boundedNextIndex = Math.min(
-      visibleNodeIds.length - 1,
+      visibleNodes.length - 1,
       Math.max(0, currentIndex + step * direction),
     )
 
-    const nextFocusedNodeId = visibleNodeIds[boundedNextIndex] ?? null
-    this.#host.setFocusedNode(nextFocusedNodeId)
+    const nextFocusedNodeId = visibleNodes[boundedNextIndex]?.id ?? null
+    this.navigate(context, nextFocusedNodeId)
   }
 
   private extendSelectionWithKeyboard(context: KeyboardShortcutContext, delta: -1 | 1): void {
@@ -598,6 +619,17 @@ export class SidepanelKeyboardShortcutController {
       },
     })
 
+    if (this.#host.applyRowSelectionGesture) {
+      this.#host.applyRowSelectionGesture(
+        {
+          source: "keyboardExtend",
+          ...nextSelection,
+        },
+        navigationTarget.nextNode.id,
+      )
+      return
+    }
+
     this.applyResolvedRowSelection("keyboardExtend", nextSelection)
     this.#host.setFocusedNode(navigationTarget.nextNode.id)
   }
@@ -609,23 +641,23 @@ export class SidepanelKeyboardShortcutController {
     readonly currentNode: LayerNode
     readonly nextNode: LayerNode
   } | null {
-    if (context.visibleNodes.length === 0) {
+    const visibleNodes = context.visibleNodes
+    if (visibleNodes.length === 0) {
       this.#host.setFocusedNodeIdSilently(null)
       return null
     }
 
-    const visibleNodeIds = context.visibleNodes.map((node) => node.id)
     const currentFocusedNodeId = this.#host.getFocusedNodeId()
-    const currentIndex = currentFocusedNodeId ? visibleNodeIds.indexOf(currentFocusedNodeId) : -1
-    const fallbackIndex = delta >= 0 ? 0 : visibleNodeIds.length - 1
+    const currentIndex = findVisibleNodeIndex(visibleNodes, currentFocusedNodeId)
+    const fallbackIndex = delta >= 0 ? 0 : visibleNodes.length - 1
     const resolvedCurrentIndex = currentIndex === -1 ? fallbackIndex : currentIndex
     const boundedNextIndex = Math.min(
-      visibleNodeIds.length - 1,
+      visibleNodes.length - 1,
       Math.max(0, resolvedCurrentIndex + delta),
     )
 
-    const currentNode = context.visibleNodes[resolvedCurrentIndex]
-    const nextNode = context.visibleNodes[boundedNextIndex]
+    const currentNode = visibleNodes[resolvedCurrentIndex]
+    const nextNode = visibleNodes[boundedNextIndex]
     if (!currentNode || !nextNode) {
       return null
     }
@@ -679,6 +711,14 @@ export class SidepanelKeyboardShortcutController {
       readonly anchorNodeId: string | null
     },
   ): void {
+    if (this.#host.applyRowSelectionGesture) {
+      this.#host.applyRowSelectionGesture({
+        source,
+        ...input,
+      })
+      return
+    }
+
     if (this.#host.applyResolvedRowSelection) {
       this.#host.applyResolvedRowSelection({
         source,

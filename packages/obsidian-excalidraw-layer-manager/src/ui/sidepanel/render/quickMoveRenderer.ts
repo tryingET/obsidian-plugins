@@ -29,6 +29,24 @@ interface SidepanelQuickMoveReviewScope {
   readonly contextRowCount: number
 }
 
+export interface SidepanelMountedQuickMoveControls {
+  readonly container: HTMLDivElement
+  readonly hasActions: boolean
+  readonly reviewScopeActive: boolean
+  readonly destinationProjection: SidepanelQuickMoveDestinationProjection
+  readonly lastQuickMoveDestination: LastQuickMoveDestination | null
+  readonly recentQuickMoveDestinations: readonly LastQuickMoveDestination[]
+  hasSelection: boolean
+  frameOk: boolean
+  frameId: string | null
+  selectionIssue: string | null
+  readonly rootButton: HTMLButtonElement | null
+  readonly canPatchDisabledInPlace: boolean
+  readonly presetSelect: HTMLSelectElement | null
+  readonly presetSelectCompatibleCount: number
+  readonly syncDropdownApplyState: ((nextSelectionIssue: string | null) => void) | null
+}
+
 interface SidepanelQuickMoveRenderInput {
   readonly container: HTMLElement
   readonly ownerDocument: Document
@@ -41,6 +59,7 @@ interface SidepanelQuickMoveRenderInput {
   readonly quickPresetInlineMax: number
   readonly lastMoveLabelMax: number
   readonly showShortcutHints?: boolean
+  readonly existingRow?: HTMLDivElement | null
   readonly createToolbarButton: (
     ownerDocument: Document,
     label: string,
@@ -49,6 +68,7 @@ interface SidepanelQuickMoveRenderInput {
   readonly onMoveSelectionToRoot: (targetFrameId: string | null) => Promise<void>
   readonly onApplyGroupPreset: (preset: GroupReparentPreset) => Promise<void>
   readonly onNotify: (message: string) => void
+  readonly onMountedControls?: (controls: SidepanelMountedQuickMoveControls) => void
 }
 
 interface SidepanelQuickMoveRenderState {
@@ -370,7 +390,9 @@ export const renderSidepanelQuickMove = (
     ),
   }
 
-  const presetRow = createControlRow(projectedInput)
+  const presetRow = projectedInput.existingRow
+    ? resetExistingControlRow(projectedInput.existingRow)
+    : createControlRow(projectedInput)
   appendRowTitle(
     presetRow,
     projectedInput,
@@ -410,6 +432,7 @@ export const renderSidepanelQuickMove = (
     input.lastMoveLabelMax,
   )
 
+  let rootButton: HTMLButtonElement | null = null
   const addButton = (
     destination: LastQuickMoveDestination,
     role: "last" | "recent" | "root" | "inline",
@@ -437,6 +460,9 @@ export const renderSidepanelQuickMove = (
     if (!button.disabled || role === "root" || role === "inline") {
       decorateQuickMoveButtonWithShortcut(projectedInput, button, shortcutTargets, destination)
     }
+    if (role === "root") {
+      rootButton = button
+    }
     presetRow.appendChild(button)
   }
   if (last) addButton(last, "last")
@@ -445,13 +471,48 @@ export const renderSidepanelQuickMove = (
     for (const destination of recent) addButton(destination, "recent")
   }
   addButton(root, "root")
+  let dropdownHandle: MountedPresetDropdownHandle | null = null
   if (inline) {
     for (const destination of inlineDestinations) addButton(destination, "inline")
   } else {
-    appendPresetDropdown(projectedInput, presetRow, rankedTopLevelPresets, renderState)
+    dropdownHandle = appendPresetDropdown(
+      projectedInput,
+      presetRow,
+      rankedTopLevelPresets,
+      renderState,
+    )
   }
 
+  input.onMountedControls?.({
+    container: presetRow,
+    hasActions: true,
+    reviewScopeActive: projectedInput.reviewScope.active,
+    destinationProjection: input.destinationProjection,
+    lastQuickMoveDestination: input.lastQuickMoveDestination,
+    recentQuickMoveDestinations: input.recentQuickMoveDestinations,
+    hasSelection: renderState.hasSelection,
+    frameOk: renderState.frameResolution.ok,
+    frameId: renderState.frameResolution.frameId,
+    selectionIssue: renderState.selectionIssue,
+    rootButton,
+    canPatchDisabledInPlace:
+      last === null &&
+      recent.length === 0 &&
+      inlineDestinations.length === 0 &&
+      (!dropdownHandle || dropdownHandle.allPresetsFrameCompatible),
+    presetSelect: dropdownHandle?.select ?? null,
+    presetSelectCompatibleCount: dropdownHandle?.compatibleCount ?? 0,
+    syncDropdownApplyState: dropdownHandle?.syncSelectionIssue ?? null,
+  })
+
   return presetRow
+}
+
+const resetExistingControlRow = (row: HTMLDivElement): HTMLDivElement => {
+  for (const child of Array.from(row.children)) {
+    child.remove()
+  }
+  return row
 }
 
 const createControlRow = (input: SidepanelQuickMoveRenderInput): HTMLDivElement => {
@@ -484,12 +545,19 @@ const appendRowTitle = (
   row.appendChild(title)
 }
 
+interface MountedPresetDropdownHandle {
+  readonly select: HTMLSelectElement
+  readonly compatibleCount: number
+  readonly allPresetsFrameCompatible: boolean
+  readonly syncSelectionIssue: (nextSelectionIssue: string | null) => void
+}
+
 const appendPresetDropdown = (
   input: SidepanelQuickMoveRenderInput,
   presetRow: HTMLElement,
   presets: readonly GroupReparentPreset[],
   renderState: SidepanelQuickMoveRenderState,
-): void => {
+): MountedPresetDropdownHandle => {
   const presetByKey = new Map(presets.map((preset) => [preset.key, preset]))
   const lastPresetKey =
     input.lastQuickMoveDestination?.kind === "preset"
@@ -553,13 +621,15 @@ const appendPresetDropdown = (
     "primary",
   )
 
+  let currentSelectionIssue = renderState.selectionIssue
+
   const updateApplyState = (): void => {
     const selectedKey = select.value
     const preset = presetByKey.get(selectedKey)
 
     const canApply =
       !!preset &&
-      !renderState.selectionIssue &&
+      !currentSelectionIssue &&
       isPresetFrameCompatible(renderState.frameResolution, preset)
 
     applyButton.disabled = !canApply
@@ -574,4 +644,14 @@ const appendPresetDropdown = (
 
   presetRow.appendChild(select)
   presetRow.appendChild(applyButton)
+
+  return {
+    select,
+    compatibleCount,
+    allPresetsFrameCompatible: compatibleCount === presets.length,
+    syncSelectionIssue: (nextSelectionIssue: string | null) => {
+      currentSelectionIssue = nextSelectionIssue
+      updateApplyState()
+    },
+  }
 }

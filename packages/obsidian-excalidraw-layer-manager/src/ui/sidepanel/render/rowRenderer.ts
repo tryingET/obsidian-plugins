@@ -202,8 +202,31 @@ const styleRowActionButton = (button: HTMLButtonElement): void => {
   button.style.opacity = "0.85"
 }
 
-const resolveFocusedRowOutline = (): string => {
-  return "2px solid var(--text-normal, rgba(255,255,255,0.92))"
+export function paintRowFocus(row: HTMLElement, focused: boolean): void {
+  row.style.outline = focused ? "2px solid var(--text-normal, rgba(255,255,255,0.92))" : ""
+  row.style.outlineOffset = focused ? "-2px" : ""
+}
+
+export function paintRowSelection(
+  row: HTMLElement,
+  selected: boolean,
+  filterMatchKind: SidepanelFilterMatchKind,
+): void {
+  row.ariaSelected = selected ? "true" : "false"
+  if (selected) {
+    row.style.background = "var(--interactive-accent-hover, rgba(120,120,120,0.2))"
+    row.style.borderColor = "var(--interactive-accent, rgba(120,120,120,0.32))"
+    return
+  }
+
+  if (filterMatchKind === "self") {
+    row.style.background = "var(--background-modifier-hover, rgba(120,120,120,0.12))"
+    row.style.borderColor = "var(--background-modifier-border, rgba(120,120,120,0.16))"
+    return
+  }
+
+  row.style.background = ""
+  row.style.borderColor = ""
 }
 
 export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRowRenderResult => {
@@ -258,10 +281,7 @@ export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRow
     row.style.borderColor = "var(--interactive-accent, rgba(120,120,120,0.68))"
   }
 
-  if (input.focused) {
-    row.style.outline = resolveFocusedRowOutline()
-    row.style.outlineOffset = "-2px"
-  }
+  if (input.focused) paintRowFocus(row, true)
 
   if (input.actions) {
     row.style.cursor = "pointer"

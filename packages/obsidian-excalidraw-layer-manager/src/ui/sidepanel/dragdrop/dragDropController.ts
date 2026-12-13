@@ -149,6 +149,10 @@ export class SidepanelDragDropController {
     this.#host = host
   }
 
+  get dragging(): boolean {
+    return this.#draggedNodeState !== null
+  }
+
   get dropHint(): DragDropHint | null {
     return this.#dropHint
   }

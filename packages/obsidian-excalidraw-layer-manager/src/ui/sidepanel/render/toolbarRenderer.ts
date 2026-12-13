@@ -1,5 +1,13 @@
 import type { ReorderMode } from "../../../commands/reorderNode.js"
 
+export interface SidepanelMountedToolbarControls {
+  readonly container: HTMLDivElement
+  readonly hasActions: boolean
+  readonly groupButton: HTMLButtonElement | null
+  readonly reorderButtons: readonly HTMLButtonElement[]
+  readonly moveOutOfGroupButton: HTMLButtonElement | null
+}
+
 interface SidepanelToolbarRenderInput {
   readonly container: HTMLElement
   readonly ownerDocument: Document
@@ -33,6 +41,7 @@ interface SidepanelToolbarRenderInput {
   readonly onNotify: (message: string) => void
   readonly onPersistTab: () => boolean
   readonly onCloseTab: () => void
+  readonly onMountedControls?: (controls: SidepanelMountedToolbarControls) => void
 }
 
 const styleToolbarButton = (button: HTMLButtonElement, tone: "neutral" | "primary" = "neutral") => {
@@ -93,6 +102,13 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
   input.container.appendChild(toolbar)
 
   if (!input.hasActions) {
+    input.onMountedControls?.({
+      container: toolbar,
+      hasActions: false,
+      groupButton: null,
+      reorderButtons: [],
+      moveOutOfGroupButton: null,
+    })
     return toolbar
   }
 
@@ -107,7 +123,7 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
   groupButton.disabled = input.selectedElementCount < 2
   toolbar.appendChild(groupButton)
 
-  appendReorderControls(input, toolbar)
+  const reorderButtons = appendReorderControls(input, toolbar)
 
   const moveOutOfGroupButton = createStyledToolbarButton(input, "Move out of group", async () => {
     await input.onUngroupLikeSelection()
@@ -115,9 +131,21 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
   moveOutOfGroupButton.disabled = input.selectedElementCount === 0 || !!input.ungroupLikeIssue
   toolbar.appendChild(moveOutOfGroupButton)
 
+  input.onMountedControls?.({
+    container: toolbar,
+    hasActions: true,
+    groupButton,
+    reorderButtons,
+    moveOutOfGroupButton,
+  })
+
   return toolbar
 }
-const appendReorderControls = (input: SidepanelToolbarRenderInput, toolbar: HTMLElement): void => {
+const appendReorderControls = (
+  input: SidepanelToolbarRenderInput,
+  toolbar: HTMLElement,
+): readonly HTMLButtonElement[] => {
+  const buttons: HTMLButtonElement[] = []
   const controls: ReadonlyArray<{
     readonly label: string
     readonly mode: ReorderMode
@@ -164,5 +192,8 @@ const appendReorderControls = (input: SidepanelToolbarRenderInput, toolbar: HTML
     )
     button.disabled = input.selectedElementCount === 0
     toolbar.appendChild(button)
+    buttons.push(button)
   }
+
+  return buttons
 }

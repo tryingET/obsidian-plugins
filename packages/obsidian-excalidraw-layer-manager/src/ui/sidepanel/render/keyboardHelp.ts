@@ -28,6 +28,10 @@ export class SidepanelKeyboardHelp {
 
   constructor(private readonly id: string) {}
 
+  isExpanded(): boolean {
+    return this.#elements?.button.ariaExpanded === "true"
+  }
+
   hasFocus(): boolean {
     return (
       this.#restoreTarget !== null ||
@@ -49,7 +53,7 @@ export class SidepanelKeyboardHelp {
   beforeRender(contentRoot: HTMLElement): boolean {
     const active = contentRoot.ownerDocument.activeElement
     this.#restoreTarget =
-      active && contentRoot.contains(active) && this.ownsTarget(active)
+      active && this.ownsTarget(active) && contentRoot.contains(active)
         ? (active as HTMLElement)
         : null
     return this.#restoreTarget !== null

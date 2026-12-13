@@ -30,6 +30,10 @@ export const resolveSelectedNodes = (
   tree: readonly StructuralLayerNode[],
   selectedElementIds: readonly string[],
 ): readonly StructuralLayerNode[] => {
+  if (selectedElementIds.length === 0) {
+    return []
+  }
+
   const bestByElementId = new Map<string, SelectedNodeCandidate>()
   const stack = tree.map((node) => ({ node, depth: 0 }))
 

@@ -46,11 +46,24 @@ import { createRememberedDestinationReconcileActor } from "./sidepanel/quickmove
 import { SidepanelInlineRenameController } from "./sidepanel/rename/inlineRenameController.js"
 import { InlineRenameDomSession } from "./sidepanel/rename/inlineRenameDomSession.js"
 import { createExcalidrawLikeIconNode } from "./sidepanel/render/excalidrawIconNode.js"
+import { type FocusMove, patchFocus } from "./sidepanel/render/focusPatch.js"
 import { SidepanelKeyboardHelp } from "./sidepanel/render/keyboardHelp.js"
 import {
   renderSidepanelQuickMove,
   resolveQuickMoveShortcutTargets,
+  type SidepanelMountedQuickMoveControls,
 } from "./sidepanel/render/quickMoveRenderer.js"
+import {
+  captureRowGeometryStamp,
+  createStableRevealLayoutSnapshot,
+  isStableRevealLayoutValid,
+  type RowGeometryStamp,
+  resolveElementScrollTop,
+  resolveElementViewportHeight,
+  resolveScrollContainerWithMetrics,
+  resolveStableRowBounds,
+  type StableRevealLayoutSnapshot,
+} from "./sidepanel/render/revealLayout.js"
 import { bindSidepanelRowInteractions } from "./sidepanel/render/rowInteractionBinder.js"
 import {
   buildSidepanelVisibleRowTreeResult,
@@ -64,7 +77,11 @@ import {
   type SidepanelRowDropHintKind,
 } from "./sidepanel/render/rowRenderer.js"
 import { renderSidepanelRowTree } from "./sidepanel/render/rowTreeRenderer.js"
-import { renderSidepanelToolbar } from "./sidepanel/render/toolbarRenderer.js"
+import { patchSelection, type SelectionPatchRequest } from "./sidepanel/render/selectionPatch.js"
+import {
+  renderSidepanelToolbar,
+  type SidepanelMountedToolbarControls,
+} from "./sidepanel/render/toolbarRenderer.js"
 import { traceHostContextLifecycleEvent } from "./sidepanel/selection/hostContextFlightRecorder.js"
 import { SidepanelHostSelectionBridge } from "./sidepanel/selection/hostSelectionBridge.js"
 import {
@@ -108,10 +125,12 @@ interface ObsidianLike {
 
 interface RenderedRowPreviewState {
   readonly row: HTMLDivElement
+  readonly rowDomId: string
+  readonly geometryStamp: RowGeometryStamp
   readonly node: LayerNode
   readonly branchContext: DragDropBranchContext
   readonly siblingIndex: number
-  readonly selected: boolean
+  selected: boolean
   readonly filterMatchKind: SidepanelFilterMatchKind
   readonly nodeVisualState: SidepanelRowVisualState
   dropHintAssistiveLabel: HTMLSpanElement | null
@@ -137,7 +156,6 @@ interface SidepanelLiveRenderState {
   readonly selectedElementIds: readonly string[]
   readonly selectedNodeIds: ReadonlySet<string>
   readonly selectionResolution: SidepanelSelectionResolution
-  readonly visibleNodeIds: ReadonlySet<string>
   readonly visibleNodes: readonly LayerNode[]
   readonly visibleRowTree: readonly LayerNode[]
 }
@@ -432,37 +450,6 @@ const hasDom = (): boolean => {
   return typeof document !== "undefined"
 }
 
-const readNumericDimension = (value: unknown): number => {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
-}
-
-const resolveElementViewportHeight = (element: HTMLElement): number => {
-  const clientHeight = readNumericDimension(
-    (element as unknown as { readonly clientHeight?: unknown }).clientHeight,
-  )
-  if (clientHeight > 0) {
-    return clientHeight
-  }
-
-  const rect = element.getBoundingClientRect?.()
-  return rect && Number.isFinite(rect.height) ? rect.height : 0
-}
-
-const resolveElementScrollHeight = (element: HTMLElement): number => {
-  const scrollHeight = readNumericDimension(
-    (element as unknown as { readonly scrollHeight?: unknown }).scrollHeight,
-  )
-  if (scrollHeight > 0) {
-    return scrollHeight
-  }
-
-  return resolveElementViewportHeight(element)
-}
-
-const resolveElementScrollTop = (element: HTMLElement): number => {
-  return readNumericDimension((element as unknown as { readonly scrollTop?: unknown }).scrollTop)
-}
-
 const runUiAction = (
   action: () => Promise<unknown>,
   onError: (message: string) => void,
@@ -620,10 +607,16 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   readonly #focusOwnership = new SidepanelFocusOwnershipCoordinator({
     focusOutSuppressionWindowMs: FOCUSOUT_SUPPRESSION_WINDOW_MS,
     keyboardStickyCaptureMs: KEYBOARD_STICKY_CAPTURE_MS,
+    onDomFocus: () => {
+      this.markPendingFocusScrollSettlement()
+    },
   })
   #contentRoot: HTMLElement | null = null
   #rowTreeRoot: HTMLDivElement | null = null
   #statusHeader: HTMLDivElement | null = null
+  #mountedToolbar: SidepanelMountedToolbarControls | null = null
+  #mountedQuickMove: SidepanelMountedQuickMoveControls | null = null
+  #mountedActions: LayerManagerUiActions | undefined = undefined
   #renderedRowPreviewStateByNodeId = new Map<string, RenderedRowPreviewState>()
   #lastRenderedDragDropHint: DragDropHint | null = null
   #latestModel: RenderViewModel | null = null
@@ -633,16 +626,20 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #didPersistTab = false
   #keyboardSuppressedUntilMs = 0
   #ownerDocumentWithKeyCapture: Document | null = null
+  #windowWithResizeListener: Window | null = null
   #selectionOverrideState: SidepanelSelectionOverrideState | null = null
   #selectionAnchorNodeId: string | null = null
   #latestSelectionResolution: SidepanelSelectionResolution | null = null
   #lastSnapshotSelectionIds: readonly string[] = []
   #pendingFocusedRowRevealNodeId: string | null = null
+  #pendingFocusScrollSettlement = 0
+  #stableRevealLayout: StableRevealLayoutSnapshot | null = null
   #lastRenderedSceneBinding: SidepanelSceneBinding | null = null
   #preserveSidepanelFocusForCurrentHostViewChange = false
   #disposed = false
   #rowFilterQuery = ""
   #showQuickMoveShortcutHints = false
+  #quickMoveShortcutHintsRendered = false
   #shouldAutofocusRowFilterInput = false
   #cachedRowFilterResult: {
     readonly structuralTree: readonly LayerNode[]
@@ -778,7 +775,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     })
   }
 
+  readonly #windowResizeHandler = (): void => {
+    this.invalidateStableRevealLayout()
+  }
+
   readonly #contentFocusInHandler = (): void => {
+    this.markPendingFocusScrollSettlement()
     this.#focusOwnership.cancelPendingFocusOut()
     this.#focusOwnership.activateKeyboardCapture()
     this.debugInteraction("content focusin", {
@@ -946,6 +948,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       setFocusedNodeIdSilently: (nodeId) => {
         this.#focusedNodeId = nodeId
       },
+      navigateFocus: (nodeId, context) => this.setFocusedNode(nodeId, context),
       setFocusedNode: (nodeId) => {
         this.setFocusedNode(nodeId)
       },
@@ -966,6 +969,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       },
       applyResolvedRowSelection: (input) => {
         this.applyResolvedRowSelectionGesture(input)
+      },
+      applyRowSelectionGesture: (input, nextFocusedNodeId) => {
+        this.applyKeyboardRowSelectionGesture(input, nextFocusedNodeId)
       },
       mirrorSelectionToHost: (elementIds) => {
         this.#hostSelectionBridge.mirrorSelectionToHost(
@@ -1022,6 +1028,14 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   }
 
   render(model: RenderViewModel): void {
+    this.renderPanel(model)
+  }
+
+  private renderPanel(
+    model: RenderViewModel,
+    move?: FocusMove,
+    selectionPatch?: SelectionPatchRequest,
+  ): void {
     if (this.#disposed) return
     this.#latestModel = model
     const renameRender = this.#inlineRenameDomSession.beforeRender(
@@ -1048,22 +1062,92 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return
     }
 
-    const liveRenderRoot = this.beginLiveRender()
+    const focusReuse = !!(
+      move &&
+      move.context === this.#keyboardContext &&
+      !this.#rowFilterQuery &&
+      !this.#selectionOverrideState &&
+      !this.#hostSelectionBridge.hasPendingSelectionMirror() &&
+      !this.#dragDropController.dragging &&
+      !this.#dragDropController.dropHint &&
+      !this.#lastRenderedDragDropHint
+    )
+    const selectionReuse = !!(
+      !focusReuse &&
+      selectionPatch &&
+      !this.#inlineRenameController.nodeId &&
+      !this.#inlineRenameDomSession.restoringFocus &&
+      !this.#dragDropController.dragging &&
+      !this.#dragDropController.dropHint &&
+      !this.#lastRenderedDragDropHint
+    )
+    const deferClear = focusReuse || selectionReuse
+    const liveRenderRoot = this.beginLiveRender(deferClear)
     if (!liveRenderRoot) {
       this.#fallbackRenderer.render(model)
       return
     }
 
     const liveRenderState = this.prepareLiveRenderState(model, liveRenderRoot)
-    this.updateKeyboardContextFromRender(model, liveRenderState)
-    this.renderLivePanelChrome(liveRenderRoot, model.actions, liveRenderState)
-    this.renderLiveRows(liveRenderRoot, model.actions, liveRenderState)
-    this.finalizeLiveRender(liveRenderRoot.contentRoot)
+    // Prepare from the host even on plain arrows: selection can change without a new snapshot.
+    let patched = !!(
+      focusReuse &&
+      move &&
+      move.context === this.#keyboardContext &&
+      move.to === this.#focusedNodeId &&
+      move.context.anchorNodeId === this.#selectionAnchorNodeId &&
+      patchFocus(
+        move,
+        model,
+        liveRenderState,
+        liveRenderRoot.contentRoot,
+        this.#rowTreeRoot,
+        this.#renderedRowPreviewStateByNodeId,
+      )
+    )
+    if (!patched && selectionReuse && selectionPatch) {
+      const selectionResult = patchSelection({
+        request: selectionPatch,
+        model,
+        mountedActions: this.#mountedActions,
+        state: liveRenderState,
+        currentFocusedNodeId: this.#focusedNodeId,
+        root: liveRenderRoot.contentRoot,
+        tree: this.#rowTreeRoot,
+        mounted: this.#renderedRowPreviewStateByNodeId,
+        toolbar: this.#mountedToolbar,
+        quickMove: this.#mountedQuickMove,
+        lastQuickMoveDestination: this.#quickMovePersistenceService.lastQuickMoveDestination,
+        recentQuickMoveDestinations: this.#quickMovePersistenceService.recentQuickMoveDestinations,
+      })
+      if (selectionResult.patched) {
+        patched = true
+        this.updateKeyboardContextFromRender(model, liveRenderState, true)
+        if (selectionResult.quickMovePatchMode === "repopulate" && this.#mountedQuickMove) {
+          this.renderLiveQuickMove(
+            liveRenderRoot.contentRoot,
+            liveRenderRoot.ownerDocument,
+            model.actions,
+            liveRenderState,
+            this.#mountedQuickMove.container,
+          )
+          this.#quickMoveShortcutHintsRendered = false
+          this.invalidateStableRevealLayout()
+        }
+      }
+    }
+    if (!patched) {
+      if (deferClear) this.clearLiveRows(liveRenderRoot.contentRoot)
+      this.updateKeyboardContextFromRender(model, liveRenderState)
+      this.renderLivePanelChrome(liveRenderRoot, model.actions, liveRenderState)
+      this.renderLiveRows(liveRenderRoot, model.actions, liveRenderState)
+    }
+    this.finalizeLiveRender(liveRenderRoot.contentRoot, patched)
     this.#inlineRenameDomSession.restoreFocus()
     this.#keyboardHelp.restoreFocus()
   }
 
-  private beginLiveRender(): SidepanelLiveRenderRoot | null {
+  private beginLiveRender(deferClear: boolean): SidepanelLiveRenderRoot | null {
     const contentRoot = this.ensureContentRoot()
     if (!contentRoot) {
       return null
@@ -1088,17 +1172,21 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       this.requestRowTreeAutofocus()
     }
 
+    if (!deferClear) this.clearLiveRows(contentRoot)
+    return { contentRoot, ownerDocument }
+  }
+
+  private clearLiveRows(contentRoot: HTMLElement): void {
     // Keep native button activation alive across a refresh between Space down/up.
     for (const child of Array.from(contentRoot.children)) {
       if (child !== this.#statusHeader) child.remove()
     }
     this.#rowTreeRoot = null
+    this.#mountedToolbar = null
+    this.#mountedQuickMove = null
+    this.#mountedActions = undefined
+    this.#quickMoveShortcutHintsRendered = false
     this.clearRenderedRowPreviewState()
-
-    return {
-      contentRoot,
-      ownerDocument,
-    }
   }
 
   private prepareLiveRenderState(
@@ -1120,7 +1208,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.scheduleRememberedDestinationReconciliation(destinationProjection)
     const visibleRowTree = rowFilter.visibleTree
     const { visibleNodes, parentById } = collectVisibleNodeContext(visibleRowTree)
-    const visibleNodeIds = new Set(visibleNodes.map((node) => node.id))
     const activeElement = ownerDocument.activeElement
     const hasKeyboardOwnership = this.resolveHasKeyboardOwnership(contentRoot, activeElement)
 
@@ -1148,7 +1235,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       selectedElementIds,
       selectedNodeIds,
       selectionResolution,
-      visibleNodeIds,
       visibleNodes,
       visibleRowTree,
     }
@@ -1222,16 +1308,23 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private updateKeyboardContextFromRender(
     model: RenderViewModel,
     liveRenderState: SidepanelLiveRenderState,
+    reuseExistingNodeById = false,
   ): void {
     if (!model.actions) {
       this.#keyboardContext = null
       return
     }
 
-    const nodeById = new Map<string, LayerNode>()
-    for (const node of liveRenderState.visibleNodes) {
-      nodeById.set(node.id, node)
-    }
+    const nodeById =
+      reuseExistingNodeById && this.#keyboardContext
+        ? this.#keyboardContext.nodeById
+        : (() => {
+            const nextNodeById = new Map<string, LayerNode>()
+            for (const node of liveRenderState.visibleNodes) {
+              nextNodeById.set(node.id, node)
+            }
+            return nextNodeById
+          })()
 
     this.#keyboardContext = {
       actions: model.actions,
@@ -1326,7 +1419,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         await this.#selectionActionController.groupSelected(
           actions,
-          liveRenderState.resolvedSelection,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
         )
       },
       onReorderSelected: async (mode) => {
@@ -1336,7 +1429,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         await this.#selectionActionController.reorderSelected(
           actions,
-          liveRenderState.resolvedSelection,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
           mode,
         )
       },
@@ -1347,7 +1440,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         await this.#selectionActionController.ungroupLikeSelection(
           actions,
-          liveRenderState.resolvedSelection,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
         )
       },
       onTogglePersistLastMoveAcrossRestarts: async (nextPreference) => {
@@ -1379,6 +1472,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         this.dispose()
         this.lifecycle?.requestDispose()
       },
+      onMountedControls: (controls) => {
+        this.#mountedToolbar = controls
+      },
     })
   }
 
@@ -1387,7 +1483,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     ownerDocument: Document,
     actions: LayerManagerUiActions | undefined,
     liveRenderState: SidepanelLiveRenderState,
+    existingRow?: HTMLDivElement | null,
   ): void {
+    this.#mountedQuickMove = null
     renderSidepanelQuickMove({
       container,
       ownerDocument,
@@ -1404,6 +1502,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       quickPresetInlineMax: QUICK_PRESET_INLINE_MAX,
       lastMoveLabelMax: LAST_MOVE_LABEL_MAX,
       showShortcutHints: false,
+      existingRow: existingRow ?? null,
       createToolbarButton: (nextOwnerDocument, label, action) =>
         this.createToolbarButton(nextOwnerDocument, label, action),
       onMoveSelectionToRoot: async (targetFrameId) => {
@@ -1413,7 +1512,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         await this.#selectionActionController.moveSelectionToRoot(
           actions,
-          liveRenderState.resolvedSelection,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
           targetFrameId,
         )
       },
@@ -1424,12 +1523,15 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         await this.#selectionActionController.applyGroupPreset(
           actions,
-          liveRenderState.resolvedSelection,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
           preset,
         )
       },
       onNotify: (message) => {
         this.notify(message)
+      },
+      onMountedControls: (controls) => {
+        this.#mountedQuickMove = controls
       },
     })
   }
@@ -1779,6 +1881,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   ): void {
     const rows = this.createRowTreeRoot(liveRenderRoot.ownerDocument)
     this.#rowTreeRoot = rows
+    this.#mountedActions = actions
     liveRenderRoot.contentRoot.appendChild(rows)
 
     if (liveRenderState.visibleRowTree.length === 0) {
@@ -1800,8 +1903,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       )
     }
 
-    if (this.#focusedNodeId && liveRenderState.visibleNodeIds.has(this.#focusedNodeId)) {
+    if (this.#focusedNodeId && this.#renderedRowPreviewStateByNodeId.has(this.#focusedNodeId)) {
       ;(rows as HTMLDivElement & { ariaActivedescendant?: string }).ariaActivedescendant =
+        this.#renderedRowPreviewStateByNodeId.get(this.#focusedNodeId)?.rowDomId ??
         this.resolveRowDomId(this.#focusedNodeId)
     }
   }
@@ -1832,7 +1936,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     rows.appendChild(emptyState)
   }
 
-  private finalizeLiveRender(contentRoot: HTMLElement): void {
+  private finalizeLiveRender(contentRoot: HTMLElement, patched: boolean): void {
     const focusTargetRoot = this.getFocusTargetRoot(contentRoot)
     if (focusTargetRoot) {
       this.autofocusContentRootIfNeeded(focusTargetRoot)
@@ -1841,7 +1945,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.applyQuickMoveShortcutHintVisibility(this.#showQuickMoveShortcutHints)
     this.#lastRenderedDragDropHint = cloneDragDropHint(this.#dragDropController.dropHint)
     this.revealFocusedRowWithinComfortBandIfNeeded()
-    this.scheduleDeferredFocusedRowReveal(contentRoot)
+    if (!patched || this.#pendingFocusScrollSettlement > 0) {
+      this.scheduleDeferredFocusedRowReveal(contentRoot)
+    }
   }
 
   private renderRowFilterControls(
@@ -2159,10 +2265,23 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     addEventListener.call(ownerDocument, "keyup", this.#documentKeyupHandler as EventListener, {
       capture: true,
     })
+    const ownerWindow = ownerDocument.defaultView
+    if (ownerWindow && typeof ownerWindow.addEventListener === "function") {
+      ownerWindow.addEventListener("resize", this.#windowResizeHandler, { passive: true })
+      this.#windowWithResizeListener = ownerWindow
+    }
     this.#ownerDocumentWithKeyCapture = ownerDocument
   }
 
   private detachOwnerDocumentKeyCapture(): void {
+    if (
+      this.#windowWithResizeListener &&
+      typeof this.#windowWithResizeListener.removeEventListener === "function"
+    ) {
+      this.#windowWithResizeListener.removeEventListener("resize", this.#windowResizeHandler)
+    }
+    this.#windowWithResizeListener = null
+
     const ownerDocument = this.#ownerDocumentWithKeyCapture
     if (!ownerDocument) {
       return
@@ -2208,9 +2327,23 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#ownerDocumentWithKeyCapture = null
   }
 
+  private invalidateStableRevealLayout(): void {
+    this.#stableRevealLayout = null
+  }
+
+  private markPendingFocusScrollSettlement(): void {
+    this.#pendingFocusScrollSettlement += 1
+    Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(() => {
+        this.#pendingFocusScrollSettlement = Math.max(0, this.#pendingFocusScrollSettlement - 1)
+      })
+  }
+
   private clearRenderedRowPreviewState(): void {
     this.#renderedRowPreviewStateByNodeId.clear()
     this.#lastRenderedDragDropHint = null
+    this.invalidateStableRevealLayout()
   }
 
   private handleSidepanelFocus(): void {
@@ -2240,6 +2373,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private clearInteractiveBindings(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#mountedToolbar = null
+    this.#mountedQuickMove = null
+    this.#mountedActions = undefined
     this.#inlineRenameDomSession.clear()
     this.#contentRoot?.removeEventListener("keydown", this.#contentKeydownHandler)
     this.#contentRoot?.removeEventListener("focusout", this.#contentFocusOutHandler)
@@ -2248,6 +2384,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.detachOwnerDocumentKeyCapture()
     this.#contentRoot = null
     this.#rowTreeRoot = null
+    this.#mountedToolbar = null
+    this.#mountedQuickMove = null
+    this.#mountedActions = undefined
+    this.#quickMoveShortcutHintsRendered = false
     this.clearRenderedRowPreviewState()
     this.#keyboardContext = null
     this.#focusedNodeId = null
@@ -2257,7 +2397,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#lastSnapshotSelectionIds = []
     this.#lastHandledContentKeydownEvent = null
     this.#pendingFocusedRowRevealNodeId = null
+    this.#pendingFocusScrollSettlement = 0
     this.#showQuickMoveShortcutHints = false
+    this.#quickMoveShortcutHintsRendered = false
     this.#cachedRowFilterResult = null
     this.#cachedQuickMoveDestinationProjection = null
     this.#focusOwnership.reset()
@@ -2584,6 +2726,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private resetForViewContextBoundary(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#mountedToolbar = null
+    this.#mountedQuickMove = null
+    this.#mountedActions = undefined
     this.#inlineRenameDomSession.clear()
     this.#hostSelectionBridge.invalidatePendingSelectionMirror()
     this.cancelDeferredFocusRestore()
@@ -2594,7 +2739,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#latestSelectionResolution = null
     this.#lastSnapshotSelectionIds = []
     this.#pendingFocusedRowRevealNodeId = null
+    this.#pendingFocusScrollSettlement = 0
     this.#showQuickMoveShortcutHints = false
+    this.#quickMoveShortcutHintsRendered = false
     this.#rowFilterQuery = ""
     this.#shouldAutofocusRowFilterInput = false
     this.#cachedRowFilterResult = null
@@ -2809,6 +2956,27 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#hostSelectionBridge.mirrorSelectionToHost(input.selectedElementIds, expectedSceneBinding)
   }
 
+  private applyKeyboardRowSelectionGesture(
+    input: RowSelectionGesture,
+    nextFocusedNodeId?: string | null,
+  ): void {
+    const previousFocusedNodeId = this.#focusedNodeId
+    this.applyResolvedRowSelectionGesture(input)
+    if (nextFocusedNodeId !== undefined) {
+      this.#focusedNodeId = nextFocusedNodeId
+    }
+    this.requestFocusedRowReveal(this.#focusedNodeId)
+    this.requestRowTreeAutofocus()
+    if (!this.#latestModel) {
+      return
+    }
+
+    this.renderPanel(this.#latestModel, undefined, {
+      previousFocusedNodeId,
+      nextFocusedNodeId: this.#focusedNodeId,
+    })
+  }
+
   private reconcileSelectionAnchor(selectedNodes: readonly LayerNode[]): void {
     if (selectedNodes.length === 0) {
       this.#selectionAnchorNodeId = null
@@ -2926,8 +3094,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return []
     }
 
+    const rowTreeRoot = this.#rowTreeRoot
     const collected: HTMLButtonElement[] = []
     const walk = (element: HTMLElement): void => {
+      if (rowTreeRoot && element === rowTreeRoot) {
+        return
+      }
       const buttonCandidate = element as HTMLButtonElement & {
         readonly __lmxQuickMoveShortcutDigit?: unknown
       }
@@ -2959,6 +3131,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   }
 
   private applyQuickMoveShortcutHintVisibility(visible: boolean): void {
+    if (visible === this.#quickMoveShortcutHintsRendered) {
+      return
+    }
+
     const buttons = this.collectQuickMoveShortcutButtons(this.#contentRoot)
 
     for (const button of buttons) {
@@ -2988,6 +3164,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       this.styleLiveQuickMoveShortcutBadge(badge)
       button.appendChild(badge)
     }
+
+    this.#quickMoveShortcutHintsRendered = visible
+    this.invalidateStableRevealLayout()
   }
 
   private setQuickMoveShortcutHintsVisible(visible: boolean): void {
@@ -3085,9 +3264,50 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return 1
     }
 
-    const scrollContainer =
-      this.resolveReviewCursorScrollContainer(focusTargetRoot) ?? focusTargetRoot
-    const viewportHeight = resolveElementViewportHeight(scrollContainer)
+    const helpExpanded = this.#keyboardHelp.isExpanded()
+    let viewportHeight: number
+    if (
+      focusTargetRoot === this.#rowTreeRoot &&
+      isStableRevealLayoutValid(
+        this.#stableRevealLayout,
+        this.#rowTreeRoot,
+        this.#contentRoot,
+        helpExpanded,
+      )
+    ) {
+      if (this.#stableRevealLayout.scrollContainer) {
+        viewportHeight = this.#stableRevealLayout.viewportHeight
+      } else {
+        if (this.#stableRevealLayout.focusTargetViewportHeight === null) {
+          this.#stableRevealLayout.focusTargetViewportHeight =
+            resolveElementViewportHeight(focusTargetRoot)
+        }
+        viewportHeight = this.#stableRevealLayout.focusTargetViewportHeight
+      }
+    } else {
+      const metrics = resolveScrollContainerWithMetrics(focusTargetRoot)
+      if (focusTargetRoot === this.#rowTreeRoot && this.#contentRoot) {
+        const snapshot = createStableRevealLayoutSnapshot({
+          rowTreeRoot: focusTargetRoot,
+          contentRoot: this.#contentRoot,
+          helpExpanded,
+          metrics,
+        })
+        if (!metrics) {
+          snapshot.focusTargetViewportHeight = resolveElementViewportHeight(focusTargetRoot)
+          viewportHeight = snapshot.focusTargetViewportHeight
+        } else {
+          viewportHeight = metrics.viewportHeight
+        }
+        this.#stableRevealLayout = snapshot
+      } else {
+        this.invalidateStableRevealLayout()
+        viewportHeight = metrics
+          ? metrics.viewportHeight
+          : resolveElementViewportHeight(focusTargetRoot)
+      }
+    }
+
     if (viewportHeight <= 0) {
       return 1
     }
@@ -3107,49 +3327,94 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
     this.#pendingFocusedRowRevealNodeId = null
 
-    const rowElement = this.findElementById(
+    const mountedRow = this.#renderedRowPreviewStateByNodeId.get(pendingNodeId)
+    const rowElement = mountedRow?.row
+    if (
+      !mountedRow ||
+      !rowElement ||
+      rowElement.parentElement !== this.#rowTreeRoot ||
+      this.#rowTreeRoot?.parentElement !== this.#contentRoot ||
+      rowElement.id !== mountedRow.rowDomId
+    ) {
+      return
+    }
+
+    const helpExpanded = this.#keyboardHelp.isExpanded()
+    let snapshot: StableRevealLayoutSnapshot | null = isStableRevealLayoutValid(
+      this.#stableRevealLayout,
+      this.#rowTreeRoot,
       this.#contentRoot,
-      this.resolveRowDomId(this.#focusedNodeId),
+      helpExpanded,
     )
-    if (!rowElement) {
-      return
+      ? this.#stableRevealLayout
+      : null
+
+    let scrollContainer: HTMLElement | null
+    let viewportHeight: number
+    let scrollHeight: number
+    if (snapshot) {
+      scrollContainer = snapshot.scrollContainer
+      viewportHeight = snapshot.viewportHeight
+      scrollHeight = snapshot.scrollHeight
+    } else {
+      const metrics = resolveScrollContainerWithMetrics(rowElement)
+      scrollContainer = metrics?.container ?? null
+      viewportHeight = metrics?.viewportHeight ?? 0
+      scrollHeight = metrics?.scrollHeight ?? 0
+      if (this.#rowTreeRoot && this.#contentRoot && scrollContainer !== rowElement) {
+        snapshot = createStableRevealLayoutSnapshot({
+          rowTreeRoot: this.#rowTreeRoot,
+          contentRoot: this.#contentRoot,
+          helpExpanded,
+          metrics,
+        })
+        this.#stableRevealLayout = snapshot
+      } else {
+        this.invalidateStableRevealLayout()
+      }
     }
 
-    const scrollContainer = this.resolveReviewCursorScrollContainer(rowElement)
-    if (!scrollContainer) {
+    if (!scrollContainer || viewportHeight <= 0) {
       rowElement.scrollIntoView?.({
         block: "nearest",
       })
       return
     }
 
-    const viewportHeight = resolveElementViewportHeight(scrollContainer)
-    if (viewportHeight <= 0) {
-      rowElement.scrollIntoView?.({
-        block: "nearest",
-      })
-      return
-    }
-
-    const rowRect = rowElement.getBoundingClientRect?.()
-    const containerRect = scrollContainer.getBoundingClientRect?.()
-    if (!rowRect || !containerRect) {
-      return
+    const currentScrollTop = resolveElementScrollTop(scrollContainer)
+    let rowViewportTop: number
+    let rowViewportBottom: number
+    let containerHeight: number
+    if (snapshot) {
+      const resolved = resolveStableRowBounds(snapshot, pendingNodeId, rowElement, currentScrollTop)
+      if (!resolved) {
+        return
+      }
+      rowViewportTop = resolved.bounds.top - currentScrollTop
+      rowViewportBottom = resolved.bounds.bottom - currentScrollTop
+      containerHeight = resolved.containerHeight
+    } else {
+      const rowRect = rowElement.getBoundingClientRect?.()
+      const containerRect = scrollContainer.getBoundingClientRect?.()
+      if (!rowRect || !containerRect) {
+        return
+      }
+      rowViewportTop = rowRect.top - containerRect.top
+      rowViewportBottom = rowRect.bottom - containerRect.top
+      containerHeight = containerRect.bottom - containerRect.top
     }
 
     const comfortInset = this.resolveReviewCursorComfortInset(viewportHeight)
-    const comfortTop = containerRect.top + comfortInset
-    const comfortBottom = containerRect.bottom - comfortInset
-    const currentScrollTop = resolveElementScrollTop(scrollContainer)
+    const comfortBottom = containerHeight - comfortInset
     let nextScrollTop = currentScrollTop
 
-    if (rowRect.top < comfortTop) {
-      nextScrollTop -= comfortTop - rowRect.top
-    } else if (rowRect.bottom > comfortBottom) {
-      nextScrollTop += rowRect.bottom - comfortBottom
+    if (rowViewportTop < comfortInset) {
+      nextScrollTop -= comfortInset - rowViewportTop
+    } else if (rowViewportBottom > comfortBottom) {
+      nextScrollTop += rowViewportBottom - comfortBottom
     }
 
-    const maxScrollTop = Math.max(0, resolveElementScrollHeight(scrollContainer) - viewportHeight)
+    const maxScrollTop = Math.max(0, scrollHeight - viewportHeight)
     const clampedScrollTop = Math.max(0, Math.min(maxScrollTop, nextScrollTop))
 
     if (Math.abs(clampedScrollTop - currentScrollTop) < 1) {
@@ -3168,51 +3433,18 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     return Math.max(0, Math.min(desiredInset, maxInset))
   }
 
-  private resolveReviewCursorScrollContainer(start: HTMLElement): HTMLElement | null {
-    let current: HTMLElement | null = start
-
-    while (current) {
-      const viewportHeight = resolveElementViewportHeight(current)
-      const scrollHeight = resolveElementScrollHeight(current)
-      if (viewportHeight > 0 && scrollHeight > viewportHeight + 1) {
-        return current
-      }
-
-      current = current.parentElement
-    }
-
-    return null
-  }
-
-  private findElementById(root: HTMLElement | null, targetId: string): HTMLElement | null {
-    if (!root) {
-      return null
-    }
-
-    if ((root as HTMLElement & { id?: string }).id === targetId) {
-      return root
-    }
-
-    const childElements = Array.from(root.children ?? []) as HTMLElement[]
-    for (const child of childElements) {
-      const match = this.findElementById(child, targetId)
-      if (match) {
-        return match
-      }
-    }
-
-    return null
-  }
-
-  private setFocusedNode(nodeId: string | null): void {
+  private setFocusedNode(nodeId: string | null, context?: KeyboardShortcutContext): void {
     if (nodeId === this.#focusedNodeId) {
       return
     }
 
+    const from = this.#focusedNodeId
     this.#focusedNodeId = nodeId
     this.requestFocusedRowReveal(nodeId)
     this.requestRowTreeAutofocus()
-    this.requestRenderFromLatestModel()
+    if (context && from && nodeId && this.#latestModel && !this.#inlineRenameController.nodeId) {
+      this.renderPanel(this.#latestModel, { context, from, to: nodeId })
+    } else this.requestRenderFromLatestModel()
   }
 
   private resolveRowDragDropIntentOptions(
@@ -3424,9 +3656,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           this.#latestModel?.elementStateById,
         )
         const dropHintKind = resolveSidepanelRowDropHintKind(activeDropHint)
+        const rowDomId = this.resolveRowDomId(node.id)
         const { row, renameInputForAutofocus } = renderSidepanelRow({
           ownerDocument,
-          rowDomId: this.resolveRowDomId(node.id),
+          rowDomId,
           node,
           depth: nodeDepth,
           selected,
@@ -3471,6 +3704,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
         const renderedRowPreviewState: RenderedRowPreviewState = {
           row,
+          rowDomId,
+          geometryStamp: captureRowGeometryStamp(row),
           node,
           branchContext: nodeBranchContext,
           siblingIndex,
@@ -3495,11 +3730,14 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
               const previousFocusedNodeId = this.#focusedNodeId
               this.activateKeyboardCapture()
               this.#focusedNodeId = node.id
+              const liveSelectedNodes = this.#latestSelectionResolution
+                ? resolveCurrentSidepanelSelectionNodes(this.#latestSelectionResolution)
+                : currentSelectedNodes
 
               const nextSelection = resolveRowClickSelection({
                 clickedNode: node,
                 visibleNodes,
-                currentSelectedNodes,
+                currentSelectedNodes: liveSelectedNodes,
                 currentAnchorNodeId: this.#selectionAnchorNodeId,
                 fallbackAnchorNodeId: previousFocusedNodeId,
                 modifiers: {
@@ -3518,7 +3756,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
               })
 
               this.focusContentRootBestEffort()
-              this.requestRenderFromLatestModel()
+              this.requestFocusedRowReveal(node.id)
+              if (this.#latestModel) {
+                this.renderPanel(this.#latestModel, undefined, {
+                  previousFocusedNodeId,
+                  nextFocusedNodeId: node.id,
+                })
+              }
             },
             onRowDoubleClick: () => {
               this.beginInlineRenameFromInteraction(node.id, node.label)
