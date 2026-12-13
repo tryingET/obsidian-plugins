@@ -24,7 +24,7 @@
     "bench:commands": "vitest run test/commands.performance.test.ts",
     "bench:runtime": "vitest run test/runtime.render-update.performance.test.ts",
     "bench:complexity": "vitest run test/performance.complexity-sentinel.test.ts",
-    "arch": "depcruise --config .dependency-cruiser.cjs src",
+    "arch": "node build/check-architecture.mjs",
     "deadcode": "knip",
     "verify:recovery": "node build/recoveryVerificationGate.mjs",
     "check:fast": "npm run lint && npm run typecheck && npm run typecheck:scripts",
