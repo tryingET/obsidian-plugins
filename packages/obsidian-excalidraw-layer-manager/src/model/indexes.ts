@@ -27,17 +27,33 @@ export const buildSceneIndexes = (snapshot: SceneSnapshot): SceneIndexes => {
   const elementsByFrameId = new Map<string | null, ElementDTO[]>()
   const elementsByGroupId = new Map<string, ElementDTO[]>()
 
-  for (const element of snapshot.elements) {
+  const els = snapshot.elements
+  let lastFrameKey: string | null | undefined = undefined
+  let lastFrameArr: ElementDTO[] | undefined
+  for (let i = 0; i < els.length; i += 1) {
+    const element = els[i] as ElementDTO
     byId.set(element.id, element)
 
-    if (isBoundText(element) && element.containerId) {
+    if (element.containerId && isBoundText(element)) {
       pushMapArray(boundTextByContainer, element.containerId, element)
     }
 
-    pushMapArray(elementsByFrameId, element.frameId, element)
+    const fk = element.frameId
+    if (lastFrameArr !== undefined && fk === lastFrameKey) {
+      lastFrameArr.push(element)
+    } else {
+      let arr = elementsByFrameId.get(fk)
+      if (arr === undefined) {
+        arr = [element]
+        elementsByFrameId.set(fk, arr)
+      } else arr.push(element)
+      lastFrameKey = fk
+      lastFrameArr = arr
+    }
 
-    for (const groupId of element.groupIds) {
-      pushMapArray(elementsByGroupId, groupId, element)
+    const gids = element.groupIds
+    for (let j = 0; j < gids.length; j += 1) {
+      pushMapArray(elementsByGroupId, gids[j] as string, element)
     }
   }
 

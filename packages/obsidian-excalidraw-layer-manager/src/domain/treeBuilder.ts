@@ -134,13 +134,6 @@ const isBoundTextWithExistingContainer = (element: ElementDTO, indexes: SceneInd
   return element.type === "text" && !!element.containerId && indexes.byId.has(element.containerId)
 }
 
-const getOuterGroupId = (element: ElementDTO): string | null => {
-  if (element.groupIds.length === 0) {
-    return null
-  }
-  return element.groupIds[element.groupIds.length - 1] ?? null
-}
-
 const getPathInsideOuter = (element: ElementDTO, outerGroupId: string): readonly string[] => {
   const index = element.groupIds.lastIndexOf(outerGroupId)
   if (index <= 0) {
@@ -164,36 +157,92 @@ const appendUniqueElementIds = (
   }
 }
 
+const collectElementIds = (
+  elementId: string,
+  extras: readonly ElementDTO[] | undefined,
+): string[] => {
+  if (!extras?.length) return [elementId]
+  if (extras.length === 1) {
+    const id = (extras[0] as ElementDTO).id
+    return id === elementId ? [elementId] : [elementId, id]
+  }
+
+  // Preserve encounter order. Repeated IDs may still supply new search fragments.
+  const ids = new Set([elementId])
+  for (const entry of extras) ids.add(entry.id)
+  return [...ids]
+}
+
 const makeElementNode = (
   element: ElementDTO,
   indexes: SceneIndexes,
   expandedNodeIds: ReadonlySet<string>,
 ): LayerNode => {
-  const extras = indexes.boundTextByContainer.get(element.id) ?? []
-  const elementIds: string[] = []
-  const seenElementIds = new Set<string>()
+  const extras = indexes.boundTextByContainer.get(element.id)
+  const elementId = element.id
+  const elementIds = collectElementIds(elementId, extras)
 
-  appendUniqueElementIds(elementIds, seenElementIds, [element.id])
-  for (const entry of extras) {
-    appendUniqueElementIds(elementIds, seenElementIds, [entry.id])
+  const isText = element.type === "text"
+  const metadataLabel = readLmxElementLabel(element.customData)
+  const explicitName = normalizeExplicitLabel(element.name)
+  let firstBound: string | null = null
+  let text = ""
+  let fp0: string | null = null
+  let otherFingerprints: Set<string> | null = null
+  const addOne = (fragment: string | null | undefined): void => {
+    if (typeof fragment !== "string") return
+    const normalized = normalizeSearchSourceText(fragment)
+    if (normalized.length === 0) return
+    const fp = normalized.toLowerCase()
+    if (fp0 === null) {
+      fp0 = fp
+      text = normalized
+      return
+    }
+    if (fp0 === fp) return
+    otherFingerprints ??= new Set<string>()
+    if (otherFingerprints.has(fp)) return
+    otherFingerprints.add(fp)
+    text = text + " " + normalized
   }
+  if (metadataLabel !== null && metadataLabel !== undefined) addOne(metadataLabel)
+  if (explicitName !== null) addOne(explicitName)
+  if (!isText && extras !== undefined) {
+    for (let i = 0; i < extras.length; i += 1) {
+      const entry = extras[i] as ElementDTO
+      if (entry.type !== "text" || !entry.text) continue
+      const fragment = normalizeSearchSourceText(entry.text)
+      if (fragment.length > 0) {
+        if (firstBound === null) firstBound = fragment
+        addOne(fragment)
+      }
+    }
+  }
+  if (isText) addOne(element.text)
+  const searchText = fp0 !== null ? text : undefined
 
-  const nodeId = makeNodeId("el", element.id)
-  const searchText = getElementSearchText(element, indexes)
+  let label: string
+  if (metadataLabel) label = metadataLabel
+  else if (explicitName) label = explicitName
+  else if (firstBound) label = normalizeLabelText(firstBound)
+  else if (isText && element.text) label = normalizeLabelText(element.text)
+  else label = element.type
 
-  return {
+  const nodeId = "el:" + elementId
+  const node: { -readonly [K in keyof LayerNode]: LayerNode[K] } = {
     id: nodeId,
     type: "element",
     elementIds,
-    primaryElementId: element.id,
+    primaryElementId: elementId,
     children: [],
     canExpand: false,
     isExpanded: expandedNodeIds.has(nodeId),
     groupId: null,
     frameId: element.frameId,
-    label: getElementLabel(element, indexes),
-    ...(searchText ? { searchText } : {}),
+    label,
   }
+  if (searchText) node.searchText = searchText
+  return node
 }
 
 const isUngroupedFreedraw = (element: ElementDTO): boolean => {
@@ -351,7 +400,7 @@ const buildMaxGroupNode = (
   members: readonly ElementDTO[],
   context: TreeBuildContext,
   indexes: SceneIndexes,
-  zIndexById: ReadonlyMap<string, number>,
+  lastPositionById: ReadonlyMap<string, number> | undefined,
 ): LayerNode | null => {
   const containerFrameId = getContainerFrameId(members)
   const rootId = makeNodeId("group", outerGroupId)
@@ -365,13 +414,16 @@ const buildMaxGroupNode = (
   const groupsById = new Map<string, MutableGroupNode>()
   groupsById.set(rootId, root)
 
-  const sortedMembers = [...members].sort((left, right) => {
-    const leftZ = zIndexById.get(left.id) ?? left.zIndex
-    const rightZ = zIndexById.get(right.id) ?? right.zIndex
-    return rightZ - leftZ
-  })
-
-  for (const member of sortedMembers) {
+  // With repeated IDs, main ranks by the last occurrence and keeps ties stable.
+  const ranked =
+    lastPositionById &&
+    [...members].sort(
+      (left, right) =>
+        (lastPositionById.get(right.id) ?? right.zIndex) -
+        (lastPositionById.get(left.id) ?? left.zIndex),
+    )
+  for (let i = 0; i < members.length; i += 1) {
+    const member = (ranked ? ranked[i] : members[members.length - 1 - i]) as ElementDTO
     if (isBoundTextWithExistingContainer(member, indexes)) {
       continue
     }
@@ -457,6 +509,81 @@ const makeFrameNode = (
   }
 }
 
+// Size alone is insufficient: callers supply elements and indexes separately.
+// Matching every input ID to the map's distinct keys proves positional tracking safe.
+const hasIndexedUniqueIds = (source: readonly ElementDTO[], indexes: SceneIndexes): boolean => {
+  if (indexes.byId.size !== source.length) return false
+  let i = 0
+  for (const id of indexes.byId.keys()) {
+    if (source[i++]?.id !== id) return false
+  }
+  return true
+}
+
+const orderByZ = (source: readonly ElementDTO[]): ElementDTO[] => {
+  const count = source.length
+  const zs = new Float64Array(count)
+  let sortedAlready = true
+  for (let i = 0; i < count; i += 1) {
+    const z = (source[i] as ElementDTO).zIndex
+    zs[i] = z
+    if (i > 0 && !((zs[i - 1] as number) <= z)) sortedAlready = false
+  }
+  const ordered: ElementDTO[] = new Array<ElementDTO>(count)
+  if (sortedAlready) {
+    for (let i = 0; i < count; i += 1) ordered[i] = source[i] as ElementDTO
+  } else {
+    const idx = new Int32Array(count)
+    for (let i = 0; i < count; i += 1) idx[i] = i
+    idx.sort((a, b) => {
+      const za = zs[a] as number
+      const zb = zs[b] as number
+      if (za === zb) return a - b
+      return za - zb
+    })
+    for (let i = 0; i < count; i += 1) ordered[i] = source[idx[i] as number] as ElementDTO
+  }
+  return ordered
+}
+
+interface OuterGroup {
+  readonly id: string
+  readonly members: ElementDTO[]
+  readonly positions: number[]
+}
+
+const indexTreeStructure = (ordered: readonly ElementDTO[], unique: boolean) => {
+  const frameBuckets = new Map<string, FrameBucket>()
+  const groups = new Map<string, OuterGroup>()
+  const groupAt = new Array<OuterGroup | undefined>(ordered.length)
+  const lastGroupById = unique ? undefined : new Map<string, OuterGroup>()
+  const lastPositionById = unique ? undefined : new Map<string, number>()
+
+  for (let index = 0; index < ordered.length; index += 1) {
+    const element = ordered[index] as ElementDTO
+    lastPositionById?.set(element.id, index)
+    if (element.type === "frame") {
+      frameBuckets.set(element.id, { frame: element, children: [] })
+      continue
+    }
+
+    if (element.groupIds.length === 0) continue
+    const id = element.groupIds[element.groupIds.length - 1]
+    if (!id) continue
+    let group = groups.get(id)
+    if (!group) {
+      group = { id, members: [], positions: [] }
+      groups.set(id, group)
+    }
+    group.members.push(element)
+    group.positions.push(index)
+    // Repeated IDs use the last grouped occurrence, even if a later one is loose.
+    if (lastGroupById) lastGroupById.set(element.id, group)
+    else groupAt[index] = group
+  }
+  return { frameBuckets, groupAt, lastGroupById, lastPositionById }
+}
+
 /**
  * Derives the authoritative full structural tree from scene truth.
  * Visibility/filtering must be projected from this result rather than redefining ownership.
@@ -465,62 +592,22 @@ export const buildLayerTree = (
   context: TreeBuildContext,
   indexes: SceneIndexes,
 ): readonly LayerNode[] => {
-  const ordered = context.elements
-    .map((element, inputIndex) => ({ element, inputIndex }))
-    .sort((left, right) => {
-      if (left.element.zIndex === right.element.zIndex) {
-        return left.inputIndex - right.inputIndex
-      }
-      return left.element.zIndex - right.element.zIndex
-    })
-    .map((entry) => entry.element)
+  const source = context.elements
+  const count = source.length
+  const ordered = orderByZ(source)
+  const unique = hasIndexedUniqueIds(source, indexes)
+  const { frameBuckets, groupAt, lastGroupById, lastPositionById } = indexTreeStructure(
+    ordered,
+    unique,
+  )
 
-  const zIndexById = new Map<string, number>()
-  for (let index = 0; index < ordered.length; index += 1) {
-    const element = ordered[index]
-    if (!element) {
-      continue
-    }
-    zIndexById.set(element.id, index)
+  const processed = unique ? new Uint8Array(count) : new Set<string>()
+  const wasProcessed = (index: number, element: ElementDTO): boolean =>
+    processed instanceof Set ? processed.has(element.id) : processed[index] === 1
+  const mark = (index: number, element: ElementDTO): void => {
+    if (processed instanceof Set) processed.add(element.id)
+    else processed[index] = 1
   }
-
-  const maxGroupByElementId = new Map<string, string>()
-  const maxGroupMembers = new Map<string, ElementDTO[]>()
-
-  for (const element of ordered) {
-    if (element.type === "frame") {
-      continue
-    }
-
-    const outerGroupId = getOuterGroupId(element)
-    if (!outerGroupId) {
-      continue
-    }
-
-    maxGroupByElementId.set(element.id, outerGroupId)
-
-    const existingMembers = maxGroupMembers.get(outerGroupId)
-    if (existingMembers) {
-      existingMembers.push(element)
-      continue
-    }
-
-    maxGroupMembers.set(outerGroupId, [element])
-  }
-
-  const frameBuckets = new Map<string, FrameBucket>()
-  for (const element of ordered) {
-    if (element.type !== "frame") {
-      continue
-    }
-
-    frameBuckets.set(element.id, {
-      frame: element,
-      children: [],
-    })
-  }
-
-  const processedIds = new Set<string>()
   const topLevelEntries: TopLevelEntry[] = []
 
   const placeNode = (node: LayerNode): void => {
@@ -547,17 +634,17 @@ export const buildLayerTree = (
 
   for (let index = ordered.length - 1; index >= 0; index -= 1) {
     const element = ordered[index]
-    if (!element || processedIds.has(element.id)) {
+    if (!element || wasProcessed(index, element)) {
       continue
     }
 
     if (isBoundTextWithExistingContainer(element, indexes)) {
-      processedIds.add(element.id)
+      mark(index, element)
       continue
     }
 
     if (element.type === "frame") {
-      processedIds.add(element.id)
+      mark(index, element)
       if (frameBuckets.has(element.id)) {
         topLevelEntries.push({
           kind: "frame",
@@ -567,14 +654,14 @@ export const buildLayerTree = (
       continue
     }
 
-    const outerGroupId = maxGroupByElementId.get(element.id)
-    if (outerGroupId) {
-      const members = maxGroupMembers.get(outerGroupId) ?? []
-      for (const member of members) {
-        processedIds.add(member.id)
+    const group = lastGroupById ? lastGroupById.get(element.id) : groupAt[index]
+    if (group) {
+      const { id, members, positions } = group
+      for (let i = 0; i < positions.length; i += 1) {
+        mark(positions[i] as number, members[i] as ElementDTO)
       }
 
-      const groupNode = buildMaxGroupNode(outerGroupId, members, context, indexes, zIndexById)
+      const groupNode = buildMaxGroupNode(id, members, context, indexes, lastPositionById)
       if (groupNode) {
         placeNode(groupNode)
       }
@@ -586,7 +673,7 @@ export const buildLayerTree = (
 
       for (let cursor = index; cursor >= 0; cursor -= 1) {
         const candidate = ordered[cursor]
-        if (!candidate || processedIds.has(candidate.id)) {
+        if (!candidate || wasProcessed(cursor, candidate)) {
           break
         }
 
@@ -601,17 +688,17 @@ export const buildLayerTree = (
         bucketMembers.push(candidate)
       }
 
-      for (const member of bucketMembers) {
-        processedIds.add(member.id)
+      // Collect before marking: repeated IDs in the same bucket are retained.
+      for (let i = 0; i < bucketMembers.length; i += 1) {
+        mark(index - i, bucketMembers[i] as ElementDTO)
       }
-
       if (bucketMembers.length > 0) {
         placeNode(makeFreedrawBucketNode(bucketMembers))
       }
       continue
     }
 
-    processedIds.add(element.id)
+    mark(index, element)
     placeNode(makeElementNode(element, indexes, context.expandedNodeIds))
   }
 

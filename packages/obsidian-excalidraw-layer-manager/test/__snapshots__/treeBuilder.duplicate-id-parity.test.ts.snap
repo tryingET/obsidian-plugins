@@ -1,0 +1,175 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`equal map size from different inputs is not a uniqueness proof 1`] = `
+[
+  {
+    "canExpand": false,
+    "children": [],
+    "elementIds": [
+      "x",
+    ],
+    "frameId": null,
+    "groupId": null,
+    "id": "el:x",
+    "isExpanded": true,
+    "label": "same reference",
+    "primaryElementId": "x",
+    "searchText": "same reference",
+    "type": "element",
+  },
+]
+`;
+
+exports[`freedraw collects adjacent duplicates before marking the bucket's IDs processed 1`] = `
+[
+  {
+    "canExpand": false,
+    "children": [],
+    "elementIds": [
+      "x",
+      "x",
+    ],
+    "frameId": null,
+    "groupId": null,
+    "id": "freedraw:x|x",
+    "isExpanded": false,
+    "label": "freedraw (2)",
+    "primaryElementId": "x",
+    "type": "freedrawBucket",
+  },
+  {
+    "canExpand": false,
+    "children": [],
+    "elementIds": [
+      "separator",
+    ],
+    "frameId": null,
+    "groupId": null,
+    "id": "el:separator",
+    "isExpanded": false,
+    "label": "rectangle",
+    "primaryElementId": "separator",
+    "type": "element",
+  },
+]
+`;
+
+exports[`group children use last position by ID and stable order among repeated IDs 1`] = `
+[
+  {
+    "canExpand": true,
+    "children": [
+      {
+        "canExpand": false,
+        "children": [],
+        "elementIds": [
+          "x",
+        ],
+        "frameId": null,
+        "groupId": null,
+        "id": "el:x",
+        "isExpanded": true,
+        "label": "back",
+        "primaryElementId": "x",
+        "searchText": "back",
+        "type": "element",
+      },
+      {
+        "canExpand": false,
+        "children": [],
+        "elementIds": [
+          "x",
+        ],
+        "frameId": null,
+        "groupId": null,
+        "id": "el:x",
+        "isExpanded": true,
+        "label": "front",
+        "primaryElementId": "x",
+        "searchText": "front",
+        "type": "element",
+      },
+      {
+        "canExpand": false,
+        "children": [],
+        "elementIds": [
+          "m",
+        ],
+        "frameId": null,
+        "groupId": null,
+        "id": "el:m",
+        "isExpanded": false,
+        "label": "rectangle",
+        "primaryElementId": "m",
+        "type": "element",
+      },
+    ],
+    "elementIds": [
+      "x",
+      "m",
+    ],
+    "frameId": null,
+    "groupId": "G",
+    "id": "group:G",
+    "isExpanded": true,
+    "label": "back",
+    "primaryElementId": "x",
+    "type": "group",
+  },
+]
+`;
+
+exports[`ungrouped duplicate selects the higher z occurrence, not the last indexed value 1`] = `
+[
+  {
+    "canExpand": false,
+    "children": [],
+    "elementIds": [
+      "x",
+    ],
+    "frameId": null,
+    "groupId": null,
+    "id": "el:x",
+    "isExpanded": true,
+    "label": "front",
+    "primaryElementId": "x",
+    "searchText": "front",
+    "type": "element",
+  },
+]
+`;
+
+exports[`ungrouped occurrence uses the ID's last outer group, even across groups 1`] = `
+[
+  {
+    "canExpand": true,
+    "children": [
+      {
+        "canExpand": false,
+        "children": [],
+        "elementIds": [
+          "x",
+        ],
+        "frameId": null,
+        "groupId": null,
+        "id": "el:x",
+        "isExpanded": true,
+        "label": "second group",
+        "primaryElementId": "x",
+        "searchText": "second group",
+        "type": "element",
+      },
+    ],
+    "elementIds": [
+      "x",
+    ],
+    "frameId": null,
+    "groupId": "G",
+    "id": "group:G",
+    "isExpanded": true,
+    "label": "first group",
+    "primaryElementId": "x",
+    "type": "group",
+  },
+]
+`;
