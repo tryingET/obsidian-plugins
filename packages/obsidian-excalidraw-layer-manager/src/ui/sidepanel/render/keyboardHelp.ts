@@ -28,10 +28,6 @@ export class SidepanelKeyboardHelp {
 
   constructor(private readonly id: string) {}
 
-  isExpanded(): boolean {
-    return this.#elements?.button.ariaExpanded === "true"
-  }
-
   hasFocus(): boolean {
     return (
       this.#restoreTarget !== null ||

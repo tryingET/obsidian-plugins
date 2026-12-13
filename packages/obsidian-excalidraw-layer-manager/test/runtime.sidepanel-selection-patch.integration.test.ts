@@ -335,9 +335,11 @@ describe("ExcalidrawSidepanelRenderer guarded in-place selection patch", () => {
     await f.key("ArrowDown", { shiftKey: true })
     expect(f.treeRoot()).not.toBe(before)
 
-    // 2. Inline geometry tampering fails closed.
+    // 2. Tampered ariaSelected fails closed.
     before = f.treeRoot()
-    getInteractiveRows(f.root())[2]!.style["height"] = "48px"
+    const rowToTamper = getInteractiveRows(f.root())[2]
+    if (!rowToTamper) throw new Error("Expected row 2.")
+    ;(rowToTamper as unknown as { ariaSelected: string }).ariaSelected = "true"
     await f.key(" ", { code: "Space" })
     expect(f.treeRoot()).not.toBe(before)
 

@@ -2,7 +2,6 @@ import type { LayerNode } from "../../../model/tree.js"
 import type { RenderViewModel } from "../../renderer.js"
 import type { KeyboardShortcutContext } from "../keyboard/keyboardShortcutController.js"
 import type { SidepanelSelectionResolution } from "../selection/selectionResolution.js"
-import { matchesRowGeometryStamp, type RowGeometryStamp } from "./revealLayout.js"
 import { resolveSidepanelRowVisualState, type SidepanelRowVisualState } from "./rowModel.js"
 import { getTreeActiveDescendant, paintRowFocus, setTreeActiveDescendant } from "./rowRenderer.js"
 
@@ -15,7 +14,6 @@ export interface FocusMove {
 interface MountedRow {
   readonly row: HTMLDivElement
   readonly rowDomId: string
-  readonly geometryStamp: RowGeometryStamp
   readonly node: LayerNode
   readonly selected: boolean
   readonly nodeVisualState: SidepanelRowVisualState
@@ -79,8 +77,7 @@ export function patchFocus(
       view.row.id !== view.rowDomId ||
       view.selected !== state.selectedNodeIds.has(node.id) ||
       view.row.ariaSelected !== (view.selected ? "true" : "false") ||
-      context.parentById.get(node.id) !== state.parentById.get(node.id) ||
-      !matchesRowGeometryStamp(view.row, view.geometryStamp)
+      context.parentById.get(node.id) !== state.parentById.get(node.id)
     )
       return false
     if (!elementStateById) {

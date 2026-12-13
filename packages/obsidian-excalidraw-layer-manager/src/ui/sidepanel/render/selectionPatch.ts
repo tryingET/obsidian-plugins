@@ -8,7 +8,6 @@ import type { LastQuickMoveDestination } from "../quickmove/quickMovePersistence
 import type { ResolvedSelection } from "../selection/selectionResolution.js"
 import { resolveStructuralSelectionIssue } from "../selection/structuralMoveSelection.js"
 import type { SidepanelMountedQuickMoveControls } from "./quickMoveRenderer.js"
-import { matchesRowGeometryStamp, type RowGeometryStamp } from "./revealLayout.js"
 import {
   resolveSidepanelRowVisualState,
   type SidepanelFilterMatchKind,
@@ -31,7 +30,6 @@ export interface SelectionPatchRequest {
 interface SelectionPatchMountedRow {
   readonly row: HTMLDivElement
   readonly rowDomId: string
-  readonly geometryStamp: RowGeometryStamp
   readonly node: LayerNode
   selected: boolean
   readonly filterMatchKind: SidepanelFilterMatchKind
@@ -216,8 +214,7 @@ export function patchSelection(input: {
       view.row !== tree.children[index] ||
       view.row.id !== view.rowDomId ||
       view.filterMatchKind !== (matchKindByNodeId.get(node.id) ?? "none") ||
-      view.row.ariaSelected !== (view.selected ? "true" : "false") ||
-      !matchesRowGeometryStamp(view.row, view.geometryStamp)
+      view.row.ariaSelected !== (view.selected ? "true" : "false")
     ) {
       return { patched: false, quickMovePatchMode: "unchanged" }
     }

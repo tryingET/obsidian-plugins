@@ -54,15 +54,9 @@ import {
   type SidepanelMountedQuickMoveControls,
 } from "./sidepanel/render/quickMoveRenderer.js"
 import {
-  captureRowGeometryStamp,
-  createStableRevealLayoutSnapshot,
-  isStableRevealLayoutValid,
-  type RowGeometryStamp,
   resolveElementScrollTop,
   resolveElementViewportHeight,
   resolveScrollContainerWithMetrics,
-  resolveStableRowBounds,
-  type StableRevealLayoutSnapshot,
 } from "./sidepanel/render/revealLayout.js"
 import { bindSidepanelRowInteractions } from "./sidepanel/render/rowInteractionBinder.js"
 import {
@@ -127,7 +121,6 @@ interface ObsidianLike {
 interface RenderedRowPreviewState {
   readonly row: HTMLDivElement
   readonly rowDomId: string
-  readonly geometryStamp: RowGeometryStamp
   readonly node: LayerNode
   readonly branchContext: DragDropBranchContext
   readonly siblingIndex: number
@@ -627,14 +620,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #didPersistTab = false
   #keyboardSuppressedUntilMs = 0
   #ownerDocumentWithKeyCapture: Document | null = null
-  #windowWithResizeListener: Window | null = null
   #selectionOverrideState: SidepanelSelectionOverrideState | null = null
   #selectionAnchorNodeId: string | null = null
   #latestSelectionResolution: SidepanelSelectionResolution | null = null
   #lastSnapshotSelectionIds: readonly string[] = []
   #pendingFocusedRowRevealNodeId: string | null = null
   #pendingFocusScrollSettlement = 0
-  #stableRevealLayout: StableRevealLayoutSnapshot | null = null
   #lastRenderedSceneBinding: SidepanelSceneBinding | null = null
   #preserveSidepanelFocusForCurrentHostViewChange = false
   #disposed = false
@@ -774,10 +765,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         this.#keyboardController.handleContentFocusOut(event, this.#contentRoot)
       },
     })
-  }
-
-  readonly #windowResizeHandler = (): void => {
-    this.invalidateStableRevealLayout()
   }
 
   readonly #contentFocusInHandler = (): void => {
@@ -1173,7 +1160,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
             this.#mountedQuickMove.container,
           )
           this.#quickMoveShortcutHintsRendered = false
-          this.invalidateStableRevealLayout()
         }
       }
     }
@@ -2310,23 +2296,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     addEventListener.call(ownerDocument, "keyup", this.#documentKeyupHandler as EventListener, {
       capture: true,
     })
-    const ownerWindow = ownerDocument.defaultView
-    if (ownerWindow && typeof ownerWindow.addEventListener === "function") {
-      ownerWindow.addEventListener("resize", this.#windowResizeHandler, { passive: true })
-      this.#windowWithResizeListener = ownerWindow
-    }
     this.#ownerDocumentWithKeyCapture = ownerDocument
   }
 
   private detachOwnerDocumentKeyCapture(): void {
-    if (
-      this.#windowWithResizeListener &&
-      typeof this.#windowWithResizeListener.removeEventListener === "function"
-    ) {
-      this.#windowWithResizeListener.removeEventListener("resize", this.#windowResizeHandler)
-    }
-    this.#windowWithResizeListener = null
-
     const ownerDocument = this.#ownerDocumentWithKeyCapture
     if (!ownerDocument) {
       return
@@ -2372,10 +2345,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#ownerDocumentWithKeyCapture = null
   }
 
-  private invalidateStableRevealLayout(): void {
-    this.#stableRevealLayout = null
-  }
-
   private markPendingFocusScrollSettlement(): void {
     this.#pendingFocusScrollSettlement += 1
     Promise.resolve()
@@ -2388,7 +2357,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private clearRenderedRowPreviewState(): void {
     this.#renderedRowPreviewStateByNodeId.clear()
     this.#lastRenderedDragDropHint = null
-    this.invalidateStableRevealLayout()
   }
 
   private handleSidepanelFocus(): void {
@@ -3211,7 +3179,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
 
     this.#quickMoveShortcutHintsRendered = visible
-    this.invalidateStableRevealLayout()
   }
 
   private setQuickMoveShortcutHintsVisible(visible: boolean): void {
@@ -3309,49 +3276,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return 1
     }
 
-    const helpExpanded = this.#keyboardHelp.isExpanded()
-    let viewportHeight: number
-    if (
-      focusTargetRoot === this.#rowTreeRoot &&
-      isStableRevealLayoutValid(
-        this.#stableRevealLayout,
-        this.#rowTreeRoot,
-        this.#contentRoot,
-        helpExpanded,
-      )
-    ) {
-      if (this.#stableRevealLayout.scrollContainer) {
-        viewportHeight = this.#stableRevealLayout.viewportHeight
-      } else {
-        if (this.#stableRevealLayout.focusTargetViewportHeight === null) {
-          this.#stableRevealLayout.focusTargetViewportHeight =
-            resolveElementViewportHeight(focusTargetRoot)
-        }
-        viewportHeight = this.#stableRevealLayout.focusTargetViewportHeight
-      }
-    } else {
-      const metrics = resolveScrollContainerWithMetrics(focusTargetRoot)
-      if (focusTargetRoot === this.#rowTreeRoot && this.#contentRoot) {
-        const snapshot = createStableRevealLayoutSnapshot({
-          rowTreeRoot: focusTargetRoot,
-          contentRoot: this.#contentRoot,
-          helpExpanded,
-          metrics,
-        })
-        if (!metrics) {
-          snapshot.focusTargetViewportHeight = resolveElementViewportHeight(focusTargetRoot)
-          viewportHeight = snapshot.focusTargetViewportHeight
-        } else {
-          viewportHeight = metrics.viewportHeight
-        }
-        this.#stableRevealLayout = snapshot
-      } else {
-        this.invalidateStableRevealLayout()
-        viewportHeight = metrics
-          ? metrics.viewportHeight
-          : resolveElementViewportHeight(focusTargetRoot)
-      }
-    }
+    const metrics = resolveScrollContainerWithMetrics(focusTargetRoot)
+    const viewportHeight = metrics
+      ? metrics.viewportHeight
+      : resolveElementViewportHeight(focusTargetRoot)
 
     if (viewportHeight <= 0) {
       return 1
@@ -3384,40 +3312,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return
     }
 
-    const helpExpanded = this.#keyboardHelp.isExpanded()
-    let snapshot: StableRevealLayoutSnapshot | null = isStableRevealLayoutValid(
-      this.#stableRevealLayout,
-      this.#rowTreeRoot,
-      this.#contentRoot,
-      helpExpanded,
-    )
-      ? this.#stableRevealLayout
-      : null
-
-    let scrollContainer: HTMLElement | null
-    let viewportHeight: number
-    let scrollHeight: number
-    if (snapshot) {
-      scrollContainer = snapshot.scrollContainer
-      viewportHeight = snapshot.viewportHeight
-      scrollHeight = snapshot.scrollHeight
-    } else {
-      const metrics = resolveScrollContainerWithMetrics(rowElement)
-      scrollContainer = metrics?.container ?? null
-      viewportHeight = metrics?.viewportHeight ?? 0
-      scrollHeight = metrics?.scrollHeight ?? 0
-      if (this.#rowTreeRoot && this.#contentRoot && scrollContainer !== rowElement) {
-        snapshot = createStableRevealLayoutSnapshot({
-          rowTreeRoot: this.#rowTreeRoot,
-          contentRoot: this.#contentRoot,
-          helpExpanded,
-          metrics,
-        })
-        this.#stableRevealLayout = snapshot
-      } else {
-        this.invalidateStableRevealLayout()
-      }
-    }
+    const metrics = resolveScrollContainerWithMetrics(rowElement)
+    const scrollContainer = metrics?.container ?? null
+    const viewportHeight = metrics?.viewportHeight ?? 0
+    const scrollHeight = metrics?.scrollHeight ?? 0
 
     if (!scrollContainer || viewportHeight <= 0) {
       rowElement.scrollIntoView?.({
@@ -3427,27 +3325,15 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
 
     const currentScrollTop = resolveElementScrollTop(scrollContainer)
-    let rowViewportTop: number
-    let rowViewportBottom: number
-    let containerHeight: number
-    if (snapshot) {
-      const resolved = resolveStableRowBounds(snapshot, pendingNodeId, rowElement, currentScrollTop)
-      if (!resolved) {
-        return
-      }
-      rowViewportTop = resolved.bounds.top - currentScrollTop
-      rowViewportBottom = resolved.bounds.bottom - currentScrollTop
-      containerHeight = resolved.containerHeight
-    } else {
-      const rowRect = rowElement.getBoundingClientRect?.()
-      const containerRect = scrollContainer.getBoundingClientRect?.()
-      if (!rowRect || !containerRect) {
-        return
-      }
-      rowViewportTop = rowRect.top - containerRect.top
-      rowViewportBottom = rowRect.bottom - containerRect.top
-      containerHeight = containerRect.bottom - containerRect.top
+    const rowRect = rowElement.getBoundingClientRect?.()
+    const containerRect = scrollContainer.getBoundingClientRect?.()
+    if (!rowRect || !containerRect) {
+      return
     }
+
+    const rowViewportTop = rowRect.top - containerRect.top
+    const rowViewportBottom = rowRect.bottom - containerRect.top
+    const containerHeight = containerRect.bottom - containerRect.top
 
     const comfortInset = this.resolveReviewCursorComfortInset(viewportHeight)
     const comfortBottom = containerHeight - comfortInset
@@ -3750,7 +3636,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         const renderedRowPreviewState: RenderedRowPreviewState = {
           row,
           rowDomId,
-          geometryStamp: captureRowGeometryStamp(row),
           node,
           branchContext: nodeBranchContext,
           siblingIndex,
