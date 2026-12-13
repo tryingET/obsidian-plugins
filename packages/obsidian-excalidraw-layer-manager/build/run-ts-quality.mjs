@@ -99,15 +99,30 @@ const main = async () => {
   }
 
   // ts-quality runs at packageRoot: hunks must share changeSet.files' coordinates.
+  // Use -U0 and canonical prefix/quoting flags so unchanged context lines around deletions
+  // cannot leak into ts-quality's hunk-header regions.
   const diffArgs = [
+    "-c",
+    "core.quotePath=false",
     "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--diff-filter=ACMR",
+    "-U0",
     `--relative=${packageRootFromRepo}`,
     ...diffRange.args,
     "--",
     `${packageRootFromRepo}/src`,
   ]
   const changedFileOutput = runText("git", [
+    "-c",
+    "core.quotePath=false",
     "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--diff-filter=ACMR",
     "--name-only",
     ...diffRange.args,
     "--",

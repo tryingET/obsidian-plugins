@@ -471,4 +471,50 @@ describe("buildLayerTree acceptance matrix", () => {
     expect(treeV1[0]?.id).toBe(treeV2[0]?.id)
     expect(treeV1[0]?.type).toBe("freedrawBucket")
   })
+
+  it("A15 — nested group path resolution preserves 3-level order, single-group leaf, empty groupIds, and duplicate outer-id lastIndexOf semantics", () => {
+    const tree = buildTree(
+      [
+        makeElement({ id: "deep", zIndex: 0, groupIds: ["c", "b", "a"] }),
+        makeElement({ id: "flat", zIndex: 1, groupIds: ["only"] }),
+        makeElement({ id: "dup", zIndex: 2, groupIds: ["x", "y", "x"] }),
+        makeElement({ id: "loose", zIndex: 3, groupIds: [] }),
+      ],
+      {
+        expandedNodeIds: [
+          groupNodeId("a"),
+          groupNodeId("a/b"),
+          groupNodeId("a/b/c"),
+          groupNodeId("only"),
+          groupNodeId("x"),
+          groupNodeId("x/y"),
+          groupNodeId("x/y/x"),
+        ],
+      },
+    )
+
+    expect(tree.map((node) => node.id)).toEqual([
+      elementNodeId("loose"),
+      groupNodeId("x"),
+      groupNodeId("only"),
+      groupNodeId("a"),
+    ])
+
+    const deepOuter = tree.find((node) => node.id === groupNodeId("a"))
+    expect(deepOuter?.children.map((node) => node.id)).toEqual([groupNodeId("a/b")])
+    expect(deepOuter?.children[0]?.children.map((node) => node.id)).toEqual([groupNodeId("a/b/c")])
+    expect(deepOuter?.children[0]?.children[0]?.children.map((node) => node.id)).toEqual([
+      elementNodeId("deep"),
+    ])
+
+    const flatOuter = tree.find((node) => node.id === groupNodeId("only"))
+    expect(flatOuter?.children.map((node) => node.id)).toEqual([elementNodeId("flat")])
+
+    const dupOuter = tree.find((node) => node.id === groupNodeId("x"))
+    expect(dupOuter?.children.map((node) => node.id)).toEqual([groupNodeId("x/y")])
+    expect(dupOuter?.children[0]?.children.map((node) => node.id)).toEqual([groupNodeId("x/y/x")])
+    expect(dupOuter?.children[0]?.children[0]?.children.map((node) => node.id)).toEqual([
+      elementNodeId("dup"),
+    ])
+  })
 })

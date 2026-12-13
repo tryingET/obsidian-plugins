@@ -136,11 +136,7 @@ const isBoundTextWithExistingContainer = (element: ElementDTO, indexes: SceneInd
 
 const getPathInsideOuter = (element: ElementDTO, outerGroupId: string): readonly string[] => {
   const index = element.groupIds.lastIndexOf(outerGroupId)
-  if (index <= 0) {
-    return []
-  }
-
-  return [...element.groupIds.slice(0, index)].reverse()
+  return element.groupIds.slice(0, Math.max(index, 0)).reverse()
 }
 
 const appendUniqueElementIds = (

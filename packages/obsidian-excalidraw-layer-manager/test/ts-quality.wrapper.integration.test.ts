@@ -134,7 +134,7 @@ describe("ts-quality wrapper monorepo diff coordinates", () => {
       expect(diff).toContain("diff --git a/src/main.ts b/src/main.ts")
       expect(diff).toContain("--- a/src/main.ts\n+++ b/src/main.ts")
       expect(diff).not.toContain("packages/")
-      expect(addedSpans(diff)).toEqual([{ start: 1, end: 4 }])
+      expect(addedSpans(diff)).toEqual([{ start: 1, end: 1 }])
       expect(addedSpans(diff).every((span) => span.end < 42)).toBe(true)
       const spyLine = result.stdout.split("\n").find((line) => line.startsWith("CLI_SPY "))
       expect(JSON.parse(spyLine?.slice(8) ?? "null")).toEqual({
@@ -199,5 +199,16 @@ describe("ts-quality wrapper monorepo diff coordinates", () => {
     put(join(packageRoot, "src/main.ts"), bodyEditSource)
     put(join(toolRoot, "dist/packages/ts-quality/src/cli.js"), "process.exit(7)\n")
     expect(runWrapper().status).toBe(7)
+  })
+
+  it("emits -U0 hunks so unchanged neighbor lines around a deletion do not leak as context", () => {
+    const withoutComment = originalSource.replace("// separation 10\n", "")
+    put(join(packageRoot, "src/main.ts"), withoutComment)
+    const result = runWrapper()
+    expect(result.status, result.stderr).toBe(0)
+    const { diff } = capturedReview()
+    expect(diff).toContain("@@ -12 +11,0 @@")
+    expect(diff).not.toContain(" // separation 9")
+    expect(diff).not.toContain(" // separation 11")
   })
 })
