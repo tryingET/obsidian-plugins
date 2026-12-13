@@ -144,6 +144,16 @@ describe("ExcalidrawSidepanelRenderer guarded in-place selection patch", () => {
         actions: nextActions,
       })
     }
+    const renderSelectionUpdate = (selected: readonly string[]) => {
+      hostSelectedIds = [...selected]
+      renderer.renderSelectionUpdate?.({
+        tree,
+        selectedIds: new Set(selected),
+        sceneVersion: ++version,
+        elementStateById,
+        actions,
+      })
+    }
     render()
     const root = () => getContentRoot(panel.contentEl)
     const treeRoot = () => {
@@ -168,6 +178,7 @@ describe("ExcalidrawSidepanelRenderer guarded in-place selection patch", () => {
       elementStateById,
       renderer,
       render,
+      renderSelectionUpdate,
       root,
       treeRoot,
       key,
@@ -346,6 +357,82 @@ describe("ExcalidrawSidepanelRenderer guarded in-place selection patch", () => {
     await f.key("Enter")
     expect(findFirstInput(f.root())).toBeDefined()
     expect(findFocusedInteractiveRow(f.root())).toBeDefined()
+    f.renderer.dispose?.()
+  })
+
+  it("sets real aria-activedescendant, restores transparent deselected border, resets unapplied QuickMove dropdown, reuses rows on post-selection plain arrows, and patches external selection without stealing focus", async () => {
+    const groups = Array.from({ length: 6 }, (_, g) =>
+      makeGroupNode(`g${g}`, `Group ${g}`, [makeElementNode(`g${g}a`), makeElementNode(`g${g}b`)]),
+    )
+    const f = mount({ tree: groups })
+    const mountedTree = f.treeRoot()
+    mountedTree.focus()
+    await f.key("Home")
+
+    // 1. Real aria-activedescendant attribute tracks focus and selection moves.
+    const rows = getInteractiveRows(f.root())
+    expect(mountedTree.getAttribute("aria-activedescendant")).toBe(rows[0]?.id)
+
+    // 2. Compound sequence: click -> Shift+Down x2 -> release Shift -> plain Down x4 -> Shift+Up.
+    dispatchClick(rows[1]!)
+    await flushAsync()
+    expect(f.treeRoot()).toBe(mountedTree)
+    expect(mountedTree.getAttribute("aria-activedescendant")).toBe(rows[1]?.id)
+
+    await f.key("ArrowDown", { shiftKey: true })
+    await f.key("ArrowDown", { shiftKey: true })
+    expect(f.treeRoot()).toBe(mountedTree)
+    expect(getSelectedRows(f.root())).toHaveLength(3)
+
+    // Plain arrows after settled selection override must reuse mounted rows (no full render).
+    for (let step = 0; step < 4; step += 1) {
+      await f.key("ArrowDown")
+      expect(f.treeRoot()).toBe(mountedTree)
+    }
+    expect(mountedTree.getAttribute("aria-activedescendant")).toBe(rows[7]?.id)
+
+    // Shift+Up preserves range anchor from the earlier click.
+    await f.key("ArrowUp", { shiftKey: true })
+    expect(f.treeRoot()).toBe(mountedTree)
+    expect(mountedTree.getAttribute("aria-activedescendant")).toBe(rows[6]?.id)
+
+    // 3. Deselected row restores transparent borderColor (not empty string).
+    dispatchClick(rows[1]!)
+    await flushAsync()
+    expect(rows[2]?.style["borderColor"]).toBe("transparent")
+
+    // 4. Unapplied QuickMove dropdown choice resets on same-frame reselection (fresh-render parity).
+    const findSelect = (node: ReturnType<typeof f.root>): ReturnType<typeof f.root> | null => {
+      if (node.tagName === "SELECT") return node
+      for (const child of node.children) {
+        const hit = findSelect(child)
+        if (hit) return hit
+      }
+      return null
+    }
+    const select = findSelect(f.root())
+    expect(select).not.toBeNull()
+    select!.value = select!.children[1]?.value ?? ""
+    select!.dispatchEvent(new FakeDomEvent("change"))
+    const moveBtn = findButtonByExactText(f.root(), "Move")
+    expect(moveBtn?.disabled).toBe(false)
+    dispatchClick(rows[2]!)
+    await flushAsync()
+    expect(f.treeRoot()).toBe(mountedTree)
+    expect(select!.value).toBe("")
+    expect(moveBtn?.disabled).toBe(true)
+
+    // 5. External selection update patches in place without stealing focus from canvas.
+    const canvasDummy = doc.createElement("canvas")
+    doc.activeElement = canvasDummy
+    f.renderSelectionUpdate(["g2a"])
+    expect(f.treeRoot()).toBe(mountedTree)
+    expect(doc.activeElement).toBe(canvasDummy)
+    expect(
+      getSelectedRows(f.root()).map(
+        (row) => (row as unknown as { readonly ariaLabel?: string }).ariaLabel,
+      ),
+    ).toEqual(["[element] g2a"])
     f.renderer.dispose?.()
   })
 })

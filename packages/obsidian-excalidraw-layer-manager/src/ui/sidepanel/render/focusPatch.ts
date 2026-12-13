@@ -4,7 +4,7 @@ import type { KeyboardShortcutContext } from "../keyboard/keyboardShortcutContro
 import type { SidepanelSelectionResolution } from "../selection/selectionResolution.js"
 import { matchesRowGeometryStamp, type RowGeometryStamp } from "./revealLayout.js"
 import { resolveSidepanelRowVisualState, type SidepanelRowVisualState } from "./rowModel.js"
-import { paintRowFocus } from "./rowRenderer.js"
+import { getTreeActiveDescendant, paintRowFocus, setTreeActiveDescendant } from "./rowRenderer.js"
 
 export interface FocusMove {
   readonly context: KeyboardShortcutContext
@@ -42,7 +42,7 @@ export function patchFocus(
   model: RenderViewModel,
   state: FocusRenderState,
   root: HTMLElement,
-  tree: (HTMLElement & { ariaActivedescendant?: string }) | null,
+  tree: HTMLElement | null,
   mounted: ReadonlyMap<string, MountedRow>,
 ): boolean {
   const { context, from, to } = move
@@ -55,7 +55,7 @@ export function patchFocus(
     !nextView ||
     tree.parentElement !== root ||
     root.ownerDocument.activeElement !== tree ||
-    tree.ariaActivedescendant !== previousView.rowDomId ||
+    getTreeActiveDescendant(tree) !== previousView.rowDomId ||
     context.actions !== model.actions ||
     !sameItems(context.selection.elementIds, selection.elementIds) ||
     !sameItems(context.selection.nodes, selection.nodes) ||
@@ -78,6 +78,7 @@ export function patchFocus(
       view.row !== tree.children[index] ||
       view.row.id !== view.rowDomId ||
       view.selected !== state.selectedNodeIds.has(node.id) ||
+      view.row.ariaSelected !== (view.selected ? "true" : "false") ||
       context.parentById.get(node.id) !== state.parentById.get(node.id) ||
       !matchesRowGeometryStamp(view.row, view.geometryStamp)
     )
@@ -97,6 +98,6 @@ export function patchFocus(
 
   paintRowFocus(previous, false)
   paintRowFocus(next, true)
-  tree.ariaActivedescendant = next.id
+  setTreeActiveDescendant(tree, next.id)
   return true
 }

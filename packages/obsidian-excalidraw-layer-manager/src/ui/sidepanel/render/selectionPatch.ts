@@ -14,12 +14,18 @@ import {
   type SidepanelFilterMatchKind,
   type SidepanelRowVisualState,
 } from "./rowModel.js"
-import { paintRowFocus, paintRowSelection } from "./rowRenderer.js"
+import {
+  getTreeActiveDescendant,
+  paintRowFocus,
+  paintRowSelection,
+  setTreeActiveDescendant,
+} from "./rowRenderer.js"
 import type { SidepanelMountedToolbarControls } from "./toolbarRenderer.js"
 
 export interface SelectionPatchRequest {
   readonly previousFocusedNodeId: string | null
   readonly nextFocusedNodeId: string | null
+  readonly requireTreeFocus?: boolean
 }
 
 interface SelectionPatchMountedRow {
@@ -121,7 +127,7 @@ export function patchSelection(input: {
   readonly state: SelectionPatchRenderState
   readonly currentFocusedNodeId: string | null
   readonly root: HTMLElement
-  readonly tree: (HTMLElement & { ariaActivedescendant?: string }) | null
+  readonly tree: HTMLElement | null
   readonly mounted: ReadonlyMap<string, SelectionPatchMountedRow>
   readonly toolbar: SidepanelMountedToolbarControls | null
   readonly quickMove: SidepanelMountedQuickMoveControls | null
@@ -143,12 +149,14 @@ export function patchSelection(input: {
     recentQuickMoveDestinations,
   } = input
 
+  const requireTreeFocus = request.requireTreeFocus !== false
   if (
     !tree ||
     !model.actions ||
     model.actions !== mountedActions ||
     tree.parentElement !== root ||
-    root.ownerDocument.activeElement !== tree ||
+    (requireTreeFocus && root.ownerDocument.activeElement !== tree) ||
+    (!requireTreeFocus && request.previousFocusedNodeId !== request.nextFocusedNodeId) ||
     request.nextFocusedNodeId !== currentFocusedNodeId ||
     mounted.size !== state.visibleNodes.length ||
     tree.children.length !== mounted.size ||
@@ -168,16 +176,17 @@ export function patchSelection(input: {
   const nextFocusId = request.nextFocusedNodeId
   const prevFocusView = prevFocusId ? (mounted.get(prevFocusId) ?? null) : null
   const nextFocusView = nextFocusId ? (mounted.get(nextFocusId) ?? null) : null
+  const currentActiveDescendant = getTreeActiveDescendant(tree)
 
   if (prevFocusId !== null) {
     if (
       !prevFocusView ||
       !prevFocusView.row.style.outline ||
-      tree.ariaActivedescendant !== prevFocusView.rowDomId
+      currentActiveDescendant !== prevFocusView.rowDomId
     ) {
       return { patched: false, quickMovePatchMode: "unchanged" }
     }
-  } else if (tree.ariaActivedescendant) {
+  } else if (currentActiveDescendant) {
     return { patched: false, quickMovePatchMode: "unchanged" }
   }
 
@@ -247,9 +256,9 @@ export function patchSelection(input: {
     }
     if (nextFocusView) {
       paintRowFocus(nextFocusView.row, true)
-      tree.ariaActivedescendant = nextFocusView.rowDomId
+      setTreeActiveDescendant(tree, nextFocusView.rowDomId)
     } else {
-      tree.ariaActivedescendant = ""
+      setTreeActiveDescendant(tree, null)
     }
   }
 
@@ -277,6 +286,13 @@ export function patchSelection(input: {
     quickMove.frameId === nextFrameId &&
     quickMove.selectionIssue === selectionIssue
   ) {
+    if (
+      quickMove.presetSelect &&
+      quickMove.presetSelect.value !== quickMove.presetSelectDefaultValue
+    ) {
+      quickMove.presetSelect.value = quickMove.presetSelectDefaultValue
+      quickMove.syncDropdownApplyState?.(selectionIssue)
+    }
     return { patched: true, quickMovePatchMode: "unchanged" }
   }
 
@@ -293,6 +309,9 @@ export function patchSelection(input: {
         targetFrameId: nextFrameId,
       })
     if (quickMove.presetSelect) {
+      if (quickMove.presetSelect.value !== quickMove.presetSelectDefaultValue) {
+        quickMove.presetSelect.value = quickMove.presetSelectDefaultValue
+      }
       quickMove.presetSelect.disabled =
         !!selectionIssue || quickMove.presetSelectCompatibleCount === 0
     }

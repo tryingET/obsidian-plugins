@@ -624,9 +624,9 @@ describe("sidepanel keyboard + lifecycle parity", () => {
     expect(firstRowTree).toBeDefined()
     expect(firstFocusedRow).toBeDefined()
     expect(fakeDocument.activeElement).toBe(firstRowTree)
-    expect(
-      (firstRowTree as FakeDomElement & { ariaActivedescendant?: string }).ariaActivedescendant,
-    ).toBe((firstFocusedRow as FakeDomElement & { id?: string }).id)
+    expect(firstRowTree?.getAttribute("aria-activedescendant")).toBe(
+      (firstFocusedRow as FakeDomElement & { id?: string }).id,
+    )
   })
 
   it("switches row visibility action icon/title for hidden node state", async () => {
@@ -938,9 +938,9 @@ describe("sidepanel keyboard + lifecycle parity", () => {
     expect(rowTree).toBeDefined()
     expect(focusedRow).toBeDefined()
     expect(fakeDocument.activeElement).toBe(rowTree)
-    expect(
-      (rowTree as FakeDomElement & { ariaActivedescendant?: string }).ariaActivedescendant,
-    ).toBe((focusedRow as FakeDomElement & { id?: string }).id)
+    expect(rowTree?.getAttribute("aria-activedescendant")).toBe(
+      (focusedRow as FakeDomElement & { id?: string }).id,
+    )
   })
 
   it("routes toolbar reorder through canonical group row ids even when the group is collapsed", async () => {
@@ -1204,9 +1204,9 @@ describe("sidepanel keyboard + lifecycle parity", () => {
     expect(rowTree).toBeDefined()
     expect(focusedRow).toBeDefined()
     expect(fakeDocument.activeElement).toBe(rowTree)
-    expect(
-      (rowTree as FakeDomElement & { ariaActivedescendant?: string }).ariaActivedescendant,
-    ).toBe((focusedRow as FakeDomElement & { id?: string }).id)
+    expect(rowTree?.getAttribute("aria-activedescendant")).toBe(
+      (focusedRow as FakeDomElement & { id?: string }).id,
+    )
   })
 
   it("routes Delete shortcut through command seam for canonical element selection", async () => {

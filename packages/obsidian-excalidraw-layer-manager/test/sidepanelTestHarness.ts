@@ -192,6 +192,10 @@ export class FakeDomElement {
     return this.#attributes.get(name) ?? null
   }
 
+  removeAttribute(name: string): void {
+    this.#attributes.delete(name)
+  }
+
   get scrollHeight(): number {
     if (this.#explicitScrollHeight !== null) {
       return this.#explicitScrollHeight

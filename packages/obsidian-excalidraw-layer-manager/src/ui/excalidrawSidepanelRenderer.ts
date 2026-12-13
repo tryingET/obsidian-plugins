@@ -75,6 +75,7 @@ import {
   renderSidepanelRow,
   type SidepanelInlineRenameRenderState,
   type SidepanelRowDropHintKind,
+  setTreeActiveDescendant,
 } from "./sidepanel/render/rowRenderer.js"
 import { renderSidepanelRowTree } from "./sidepanel/render/rowTreeRenderer.js"
 import { patchSelection, type SelectionPatchRequest } from "./sidepanel/render/selectionPatch.js"
@@ -1031,6 +1032,26 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.renderPanel(model)
   }
 
+  renderSelectionUpdate(model: RenderViewModel): void {
+    if (
+      this.#latestModel &&
+      this.#latestModel.tree === model.tree &&
+      this.#latestModel.actions === model.actions &&
+      this.#latestModel.elementStateById === model.elementStateById &&
+      !this.#inlineRenameController.nodeId &&
+      !this.#inlineRenameDomSession.restoringFocus
+    ) {
+      this.renderPanel(model, undefined, {
+        previousFocusedNodeId: this.#focusedNodeId,
+        nextFocusedNodeId: this.#focusedNodeId,
+        requireTreeFocus: false,
+      })
+      return
+    }
+
+    this.renderPanel(model)
+  }
+
   private renderPanel(
     model: RenderViewModel,
     move?: FocusMove,
@@ -1066,7 +1087,6 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       move &&
       move.context === this.#keyboardContext &&
       !this.#rowFilterQuery &&
-      !this.#selectionOverrideState &&
       !this.#hostSelectionBridge.hasPendingSelectionMirror() &&
       !this.#dragDropController.dragging &&
       !this.#dragDropController.dropHint &&
@@ -1122,6 +1142,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       })
       if (selectionResult.patched) {
         patched = true
+        this.renderLiveStatusHeader(
+          liveRenderRoot.contentRoot,
+          liveRenderRoot.ownerDocument,
+          model.sceneVersion,
+        )
         this.updateKeyboardContextFromRender(model, liveRenderState, true)
         if (selectionResult.quickMovePatchMode === "repopulate" && this.#mountedQuickMove) {
           this.renderLiveQuickMove(
@@ -1904,9 +1929,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
 
     if (this.#focusedNodeId && this.#renderedRowPreviewStateByNodeId.has(this.#focusedNodeId)) {
-      ;(rows as HTMLDivElement & { ariaActivedescendant?: string }).ariaActivedescendant =
+      setTreeActiveDescendant(
+        rows,
         this.#renderedRowPreviewStateByNodeId.get(this.#focusedNodeId)?.rowDomId ??
-        this.resolveRowDomId(this.#focusedNodeId)
+          this.resolveRowDomId(this.#focusedNodeId),
+      )
+    } else {
+      setTreeActiveDescendant(rows, null)
     }
   }
 

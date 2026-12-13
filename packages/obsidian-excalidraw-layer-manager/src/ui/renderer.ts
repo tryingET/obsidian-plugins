@@ -61,6 +61,7 @@ export interface RenderViewModel {
 
 export interface LayerManagerRenderer {
   render(model: RenderViewModel): void
+  renderSelectionUpdate?(model: RenderViewModel): void
   notify?(message: string): void
   dispose?(): void
 }

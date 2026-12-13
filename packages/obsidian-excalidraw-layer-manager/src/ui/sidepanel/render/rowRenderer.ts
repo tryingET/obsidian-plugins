@@ -226,7 +226,19 @@ export function paintRowSelection(
   }
 
   row.style.background = ""
-  row.style.borderColor = ""
+  row.style.borderColor = "transparent"
+}
+
+export const getTreeActiveDescendant = (tree: HTMLElement): string => {
+  return tree.getAttribute?.("aria-activedescendant") ?? ""
+}
+
+export const setTreeActiveDescendant = (tree: HTMLElement, rowDomId: string | null): void => {
+  if (rowDomId) {
+    tree.setAttribute?.("aria-activedescendant", rowDomId)
+  } else {
+    tree.removeAttribute?.("aria-activedescendant")
+  }
 }
 
 export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRowRenderResult => {

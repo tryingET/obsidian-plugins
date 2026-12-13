@@ -44,6 +44,7 @@ export interface SidepanelMountedQuickMoveControls {
   readonly canPatchDisabledInPlace: boolean
   readonly presetSelect: HTMLSelectElement | null
   readonly presetSelectCompatibleCount: number
+  readonly presetSelectDefaultValue: string
   readonly syncDropdownApplyState: ((nextSelectionIssue: string | null) => void) | null
 }
 
@@ -502,6 +503,7 @@ export const renderSidepanelQuickMove = (
       (!dropdownHandle || dropdownHandle.allPresetsFrameCompatible),
     presetSelect: dropdownHandle?.select ?? null,
     presetSelectCompatibleCount: dropdownHandle?.compatibleCount ?? 0,
+    presetSelectDefaultValue: dropdownHandle?.defaultPresetKey ?? "",
     syncDropdownApplyState: dropdownHandle?.syncSelectionIssue ?? null,
   })
 
@@ -549,6 +551,7 @@ interface MountedPresetDropdownHandle {
   readonly select: HTMLSelectElement
   readonly compatibleCount: number
   readonly allPresetsFrameCompatible: boolean
+  readonly defaultPresetKey: string
   readonly syncSelectionIssue: (nextSelectionIssue: string | null) => void
 }
 
@@ -649,6 +652,7 @@ const appendPresetDropdown = (
     select,
     compatibleCount,
     allPresetsFrameCompatible: compatibleCount === presets.length,
+    defaultPresetKey: lastPresetKey && presetByKey.has(lastPresetKey) ? lastPresetKey : "",
     syncSelectionIssue: (nextSelectionIssue: string | null) => {
       currentSelectionIssue = nextSelectionIssue
       updateApplyState()

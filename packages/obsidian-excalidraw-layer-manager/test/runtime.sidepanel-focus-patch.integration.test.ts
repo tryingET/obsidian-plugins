@@ -136,7 +136,7 @@ describe("focus-only row updates", () => {
       expect(f.doc.activeElement).toBe(tree)
       expect(findFocusedInteractiveRow(f.root), key).toBe(rows[index])
       expect(rows.filter((row) => row.style["outline"])).toHaveLength(1)
-      expect(tree).toHaveProperty("ariaActivedescendant", rows[index]?.id)
+      expect(tree?.getAttribute("aria-activedescendant")).toBe(rows[index]?.id)
     }
     await f.key("f")
     expect(f.actions.reorderFromNodeIds).toHaveBeenCalledWith(["el:A"], "forward")
