@@ -8,26 +8,24 @@ type: "reference"
 
 # Current implementation vs target
 
-Updated **2026-12-14** after the shipped September 2026 upstream release (`zsviczian/obsidian-excalidraw-plugin#2925`), lifecycle/trust remediation (`AK9806`), native-verified performance optimizations (`AK10591`, `AK10674`, `AK10677`), and upstream-readiness UX/AX/bundle updates (`AK10701`). Historical September 2026 findings are preserved unchanged in the [consolidated closeout](2026-09-07-layer-manager-closeout.md).
+Updated **2026-12-14** after the shipped September 2026 upstream release (`zsviczian/obsidian-excalidraw-plugin#2925`), lifecycle/trust remediation (`AK9806`), native-verified performance optimizations (`AK10591`, `AK10674`, `AK10677`), upstream-readiness UX/AX/bundle updates (`AK10701`), scoped per-document CSS theme polish (`AK10703`), on-demand ephemeral selection/group SVG thumbnail preview (`AK10704`), and automatic >200-row windowed row virtualization (`AK10705`). Historical September 2026 findings are preserved unchanged in the [consolidated closeout](2026-09-07-layer-manager-closeout.md).
 
-**Current verdict: ready for upstream script update, with explicit follow-ups tracked separately.** All September 2026 trust blockers (synchronous startup close, delayed same-leaf recovery, pending-mutation authority, native staging isolation, inline-rename focus/caret preservation, and cross-bundle rerun safety) are implemented and verified in automated tests and real Obsidian/Chromium replays. Remaining enhancements are intentionally deferred out of the upstream script update.
+**Current verdict: ready for operator UI/UX playtest in live Obsidian before upstream PR submission.** All September 2026 trust blockers (synchronous startup close, delayed same-leaf recovery, pending-mutation authority, native staging isolation, inline-rename focus/caret preservation, and cross-bundle rerun safety) plus the UI/UX, theming, selection preview, and large-scene virtualization upgrades are implemented and verified in automated tests and real Obsidian/Chromium replays.
 
 | Area | Current implementation | Remaining follow-up |
 |---|---|---|
-| Product surface | Selection, naming, hierarchy, visibility, lock, delete, group, reorder, drag/drop, filter, quick move, remembered settings, and **Focus in drawing** (`Z` / crosshair toolbar button via `ea.viewZoomToElements(false, ...)`) | Optional on-demand selection/group thumbnails & presenter-note interop (deferred) |
+| Product surface | Selection, naming, hierarchy, visibility, lock, delete, group, reorder, drag/drop, filter, quick move, remembered settings, **Focus in drawing** (`Z` / crosshair button via `ea.viewZoomToElements(false, ...)`), and **on-demand ephemeral selection/group SVG preview** (`P` / toolbar toggle, click-to-focus, 120-element auto-cap, read-only export, zero `customData` writes) | Presenter-note metadata interop (design recorded in `2026-12-14-selection-preview-and-customdata-interop.md`; wait for shared schema demand) |
 | Host hooks & recovery | `onOpen`, `onFocus`, `onClose`, `onExcalidrawViewClosed`, `onWindowMigrated`, synchronous startup close cleanup, same-leaf Excalidraw→Markdown→Excalidraw recovery with bounded readiness checks | Keep fixtures aligned with upstream Excalidraw API changes |
-| Mutations & authority | Planner/preflight pipeline, focus-epoch & target-view authority gating, isolated native EA staging, fail-closed Focus-in-drawing authority check | None blocking |
+| Mutations & authority | Planner/preflight pipeline, focus-epoch & target-view authority gating, isolated native EA staging, fail-closed Focus-in-drawing & preview authority checks | None blocking |
 | Ordinary names & frames | Canonical `customData.lmx.label`; native `frame.name`; legacy read-only compatibility; inline-rename draft/caret preservation across refreshes and detached-blur guard | None blocking |
-| Performance (large scenes) | Incremental `patchFocus` & `patchSelection`, O(N) tree/index builders, in-place `reconcileRowTreeDom` & `patchRowFilterMatch`, guarded `onChange` fast path, trimmed inline-rename commit renders | Cold initial mount virtualization for >1,000-row drawings (deferred) |
-| Keyboard & accessibility | Focused-button key isolation, row action/expand buttons excluded from `Tab` trap (`tabIndex = -1`), paired shortcuts (`V`/`L`/`Z`/`/`/`Shift+←/→`), IME `isComposing` guards, `role="status"` polite live region, filter `aria-describedby`, projected `aria-posinset`/`aria-setsize` | Real assistive-technology screen-reader verification pass (NVDA/VoiceOver/Orca) and scoped CSS stylesheet refactor (deferred) |
+| Performance (large scenes) | Incremental `patchFocus` & `patchSelection`, O(N) tree/index builders, in-place `reconcileRowTreeDom` & `patchRowFilterMatch`, guarded `onChange` fast path, trimmed inline-rename commit renders, and **automatic windowed row virtualization** (`>= 200` visible rows when viewport height > 0) | Keep native 2,000+ row regression checks in verification |
+| Keyboard, styling & accessibility | Ref-counted per-document scoped `<style>` sheet (`sidepanelStylesheet.ts`) with Obsidian light/dark CSS variables, `:focus-visible` rings, delete danger hover tint, `prefers-reduced-motion`, focused-button key isolation, row action/expand buttons excluded from `Tab` trap (`tabIndex = -1`), paired shortcuts (`V`/`L`/`Z`/`P`/`/`/`Shift+←/→`), IME `isComposing` guards, `role="status"` polite live region, filter `aria-describedby`, projected `aria-posinset`/`aria-setsize` | Manual assistive-technology screen-reader speech pass (NVDA / VoiceOver / Orca) |
 | Bundle & runtime hygiene | Unminified `dist/LayerManager.md`, immutable source commit URL, preserved XState MIT attribution (`legalComments: "eof"` + header notice), debug flight recorders opt-in (`LMX_DEBUG_*` off installs zero debug globals) | Keep `apps/lab-vault` and live vault copies synchronized via `build/sync-to-vault.mjs` |
 
 ## Explicitly deferred, not in this script
 
 - **External agentic / harnessed-LLM layer adapter & skill:** belongs outside the shipped upstream user script (`AK10702`).
-- **Scoped CSS stylesheet migration:** replace repeated inline styles with per-document scoped stylesheet injection (`AK10703`).
-- **On-demand selection/group thumbnails and presenter-note metadata interop:** deferred until demand warrants shared schema (`AK10704`).
-- **Real screen-reader verification pass and cold >1,000-row virtualization evaluation:** tracked separately (`AK10705`).
+- **Manual live screen-reader speech verification pass:** automated DOM/ARIA verification is complete, while live NVDA/VoiceOver/Orca speech cadence remains a manual assistive-technology verification pass.
 
 ## Read next
 

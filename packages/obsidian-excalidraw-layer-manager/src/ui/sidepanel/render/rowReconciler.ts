@@ -101,6 +101,7 @@ export interface ReconcileRowTreeDomInput<TMeta, TRecord extends ReconciledMount
   readonly ownerDocument: Document
   readonly nextEntries: readonly ReconciledRowEntry<TMeta>[]
   readonly mountedByNodeId: Map<string, TRecord>
+  readonly indexOffset?: number
   readonly createRecord: (entry: ReconciledRowEntry<TMeta>) => TRecord
   readonly onReuseRecord: (record: TRecord, entry: ReconciledRowEntry<TMeta>) => void
   readonly onAfterInsertRecord?: (record: TRecord, entry: ReconciledRowEntry<TMeta>) => void
@@ -123,6 +124,7 @@ export const reconcileRowTreeDom = <TMeta, TRecord extends ReconciledMountedRow<
     ownerDocument,
     nextEntries,
     mountedByNodeId,
+    indexOffset = 0,
     createRecord,
     onReuseRecord,
     onAfterInsertRecord,
@@ -187,7 +189,7 @@ export const reconcileRowTreeDom = <TMeta, TRecord extends ReconciledMountedRow<
       existing.meta = entry.meta
       onReuseRecord(existing, entry)
 
-      const currentChildAtIndex = container.children[index] ?? null
+      const currentChildAtIndex = container.children[index + indexOffset] ?? null
       if (currentChildAtIndex !== existing.row) {
         insertRowAt(container, existing.row, currentChildAtIndex)
       }
@@ -205,12 +207,12 @@ export const reconcileRowTreeDom = <TMeta, TRecord extends ReconciledMountedRow<
           insertRowAt(container, replacement.row, existing.row)
           existing.row.remove()
         }
-        const currentChildAtIndex = container.children[index] ?? null
+        const currentChildAtIndex = container.children[index + indexOffset] ?? null
         if (currentChildAtIndex !== replacement.row) {
           insertRowAt(container, replacement.row, currentChildAtIndex)
         }
       } else {
-        insertRowAt(container, replacement.row, container.children[index] ?? null)
+        insertRowAt(container, replacement.row, container.children[index + indexOffset] ?? null)
       }
       onAfterInsertRecord?.(replacement, entry)
       index += 1
@@ -219,7 +221,7 @@ export const reconcileRowTreeDom = <TMeta, TRecord extends ReconciledMountedRow<
 
     // Batch contiguous runs of brand-new rows into a single DocumentFragment insertion.
     if (canBatchWithFragment) {
-      const batchAnchor = container.children[index] ?? null
+      const batchAnchor = container.children[index + indexOffset] ?? null
       const fragment = ownerDocument.createDocumentFragment()
       const createdBatch: Array<{
         readonly record: TRecord
@@ -248,7 +250,7 @@ export const reconcileRowTreeDom = <TMeta, TRecord extends ReconciledMountedRow<
 
     const record = createRecord(entry)
     mountedByNodeId.set(entry.node.id, record)
-    insertRowAt(container, record.row, container.children[index] ?? null)
+    insertRowAt(container, record.row, container.children[index + indexOffset] ?? null)
     onAfterInsertRecord?.(record, entry)
     index += 1
   }

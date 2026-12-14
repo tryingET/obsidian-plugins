@@ -30,6 +30,7 @@ The header `?` displays the implemented help. These defaults come from the rende
 | `V` | Toggle visibility of selection or focused row |
 | `L` | Toggle lock of selection or focused row |
 | `Z` | Focus active selection in drawing (never cursor alone) |
+| `P` | Toggle on-demand selection/group SVG thumbnail preview |
 | `/` | Focus the search filter input |
 | `Enter` | Start inline rename |
 | `Delete` | Delete the resolved target |
@@ -55,7 +56,7 @@ A filter is a presentation aid, not a new structural selection. Hidden members c
 
 ## Organize and review
 
-Use toolbar or row controls—or `V` (visibility), `L` (lock), `Z` (focus selection in drawing)—to act on layers. **Focus in drawing** uses Excalidraw's `ea.viewZoomToElements(false, elements)` (with API fallback on older hosts) on the active selection (including group/frame members), never on the keyboard cursor alone, and never modifies drawing elements or undo history. Relative reorder operates within the applicable structural scope. Same-parent drag/drop is qualified as reorder; a center drop into a group is an explicit containment/reparent operation. Incompatible moves fail closed through the command planner.
+Use toolbar or row controls—or `V` (visibility), `L` (lock), `Z` (focus selection in drawing), `P` (toggle selection preview)—to act on layers. **Focus in drawing** uses Excalidraw's `ea.viewZoomToElements(false, elements)` (with API fallback on older hosts) on the active selection (including group/frame members), never on the keyboard cursor alone, and never modifies drawing elements or undo history. **Selection preview** renders an ephemeral, read-only SVG thumbnail (via `ExcalidrawLib.exportToSvg` with isolated `ea.createSVG` fallback, including container-bound text and active light/dark theme) above the layer tree when elements or groups are selected, stays hidden with zero height when selection is empty, caps automatic export above 120 elements behind a manual render button, never persists thumbnails or writes `customData`, and focuses the selection in the drawing when clicked. Drawings with 200+ visible rows automatically activate windowed row virtualization so large scenes stay responsive while preserving logical `aria-posinset`/`aria-setsize`, keyboard navigation, inline rename, and filtering. Relative reorder operates within the applicable structural scope. Same-parent drag/drop is qualified as reorder; a center drop into a group is an explicit containment/reparent operation. Incompatible moves fail closed through the command planner.
 
 Quick move exposes root and group destinations. Its indexed keyboard slots refer to the current destination mapping, not permanent group identities. Remembered destinations/settings use the host's script settings facilities. Enabling remembered settings does **not** enable automatic restoration of the Layer Manager tab on Obsidian startup.
 

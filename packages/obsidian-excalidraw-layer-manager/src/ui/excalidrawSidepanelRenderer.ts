@@ -91,6 +91,13 @@ import {
   renderSidepanelToolbar,
   type SidepanelMountedToolbarControls,
 } from "./sidepanel/render/toolbarRenderer.js"
+import {
+  computeVirtualRowWindow,
+  computeVirtualScrollTopForIndex,
+  DEFAULT_VIRTUAL_ROW_PITCH_PX,
+  resolveVirtualScrollViewport,
+  VIRTUALIZATION_ROW_THRESHOLD,
+} from "./sidepanel/render/virtualRowWindow.js"
 import { traceHostContextLifecycleEvent } from "./sidepanel/selection/hostContextFlightRecorder.js"
 import { SidepanelHostSelectionBridge } from "./sidepanel/selection/hostSelectionBridge.js"
 import {
@@ -704,6 +711,17 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #mountedQuickMove: SidepanelMountedQuickMoveControls | null = null
   #mountedActions: LayerManagerUiActions | undefined = undefined
   #latestVisibleNodes: readonly LayerNode[] = []
+  #virtualWindowActive = false
+  #virtualStartIndex = 0
+  #virtualEndIndex = 0
+  #virtualRowPitchPx = DEFAULT_VIRTUAL_ROW_PITCH_PX
+  #virtualTopSpacer: HTMLDivElement | null = null
+  #virtualBottomSpacer: HTMLDivElement | null = null
+  #virtualEntries: readonly ReconciledRowEntry<ReconciledRowMeta>[] = []
+  #virtualScrollContainer: HTMLElement | null = null
+  #virtualScrollWindow: (Window & typeof globalThis) | null = null
+  #virtualScrollRafId: number | null = null
+  #virtualScrollTimeoutId: ReturnType<typeof setTimeout> | null = null
   #iconTemplateCache = new WeakMap<Document, Map<string, Node>>()
   #renderedRowPreviewStateByNodeId = new Map<string, RenderedRowPreviewState>()
   #lastRenderedDragDropHint: DragDropHint | null = null
@@ -1206,6 +1224,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
 
     const focusReuse = !!(
+      !this.#virtualWindowActive &&
       move &&
       move.context === this.#keyboardContext &&
       !this.#rowFilterQuery &&
@@ -1215,6 +1234,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       !this.#lastRenderedDragDropHint
     )
     const selectionReuse = !!(
+      !this.#virtualWindowActive &&
       !focusReuse &&
       selectionPatch &&
       !this.#inlineRenameController.nodeId &&
@@ -1388,7 +1408,17 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         this.#rowTreeRoot.children[0] === this.#emptyStateElement
       )
     }
-    if (this.#rowTreeRoot.children.length !== this.#renderedRowPreviewStateByNodeId.size) {
+    if (this.#virtualWindowActive) {
+      if (
+        !this.#virtualTopSpacer ||
+        this.#virtualTopSpacer.parentElement !== this.#rowTreeRoot ||
+        !this.#virtualBottomSpacer ||
+        this.#virtualBottomSpacer.parentElement !== this.#rowTreeRoot ||
+        this.#rowTreeRoot.children.length !== this.#renderedRowPreviewStateByNodeId.size + 2
+      ) {
+        return false
+      }
+    } else if (this.#rowTreeRoot.children.length !== this.#renderedRowPreviewStateByNodeId.size) {
       return false
     }
     for (const mounted of this.#renderedRowPreviewStateByNodeId.values()) {
@@ -1534,6 +1564,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#mountedQuickMove = null
     this.#mountedActions = undefined
     this.#quickMoveShortcutHintsRendered = false
+    this.clearVirtualScrollState()
     this.clearRenderedRowPreviewState()
   }
 
@@ -2456,10 +2487,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#emptyStateElement = null
 
     if (liveRenderState.visibleRowTree.length === 0) {
+      this.clearVirtualScrollState()
       this.renderEmptyRowTreeState(rows, liveRenderState.rowFilter)
     } else {
       this.reconcileNodesIntoContainer(
         rows,
+        liveRenderRoot.contentRoot,
         liveRenderState.visibleRowTree,
         liveRenderState.selectedNodeIds,
         actions,
@@ -2486,6 +2519,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
     this.#mountedActions = actions
     if (liveRenderState.visibleRowTree.length === 0) {
+      this.clearVirtualScrollState()
       if (typeof rows.replaceChildren === "function") {
         rows.replaceChildren()
       } else {
@@ -2502,6 +2536,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       }
       this.reconcileNodesIntoContainer(
         rows,
+        liveRenderRoot.contentRoot,
         liveRenderState.visibleRowTree,
         liveRenderState.selectedNodeIds,
         actions,
@@ -3090,6 +3125,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#mountedQuickMove = null
     this.#mountedActions = undefined
     this.#quickMoveShortcutHintsRendered = false
+    this.clearVirtualScrollState()
     this.clearRenderedRowPreviewState()
     this.#keyboardContext = null
     this.#focusedNodeId = null
@@ -3462,6 +3498,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#cachedQuickMoveDestinationProjection = null
     this.#lastHandledContentKeydownEvent = null
     this.#keyboardSuppressedUntilMs = 0
+    this.clearVirtualScrollState()
     this.clearRenderedRowPreviewState()
     this.#inlineRenameController.clear()
     this.#dragDropController.clear()
@@ -4240,8 +4277,231 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
   }
 
+  readonly #virtualScrollEventHandler = (): void => {
+    this.scheduleVirtualScrollSync()
+  }
+
+  private clearVirtualScrollState(): void {
+    if (this.#virtualScrollRafId !== null) {
+      this.#virtualScrollWindow?.cancelAnimationFrame?.(this.#virtualScrollRafId)
+      this.#virtualScrollRafId = null
+    }
+    if (this.#virtualScrollTimeoutId !== null) {
+      clearTimeout(this.#virtualScrollTimeoutId)
+      this.#virtualScrollTimeoutId = null
+    }
+    if (this.#virtualScrollContainer) {
+      this.#virtualScrollContainer.removeEventListener?.("scroll", this.#virtualScrollEventHandler)
+      this.#virtualScrollContainer = null
+    }
+    if (this.#virtualScrollWindow) {
+      this.#virtualScrollWindow.removeEventListener?.("resize", this.#virtualScrollEventHandler)
+      this.#virtualScrollWindow = null
+    }
+    this.#virtualTopSpacer?.remove()
+    this.#virtualTopSpacer = null
+    this.#virtualBottomSpacer?.remove()
+    this.#virtualBottomSpacer = null
+    this.#virtualWindowActive = false
+    this.#virtualStartIndex = 0
+    this.#virtualEndIndex = 0
+    this.#virtualEntries = []
+  }
+
+  private ensureVirtualScrollListener(scrollContainer: HTMLElement): void {
+    if (this.#virtualScrollContainer === scrollContainer) {
+      return
+    }
+    if (this.#virtualScrollContainer) {
+      this.#virtualScrollContainer.removeEventListener?.("scroll", this.#virtualScrollEventHandler)
+    }
+    if (this.#virtualScrollWindow) {
+      this.#virtualScrollWindow.removeEventListener?.("resize", this.#virtualScrollEventHandler)
+      this.#virtualScrollWindow = null
+    }
+    this.#virtualScrollContainer = scrollContainer
+    scrollContainer.addEventListener?.("scroll", this.#virtualScrollEventHandler, { passive: true })
+    const defaultView = scrollContainer.ownerDocument?.defaultView ?? null
+    if (defaultView && typeof defaultView.addEventListener === "function") {
+      this.#virtualScrollWindow = defaultView
+      defaultView.addEventListener("resize", this.#virtualScrollEventHandler, { passive: true })
+    }
+  }
+
+  private scheduleVirtualScrollSync(): void {
+    if (
+      this.#disposed ||
+      !this.#virtualWindowActive ||
+      this.#virtualScrollRafId !== null ||
+      this.#virtualScrollTimeoutId !== null
+    ) {
+      return
+    }
+    const win = this.#virtualScrollContainer?.ownerDocument?.defaultView ?? null
+    if (win && typeof win.requestAnimationFrame === "function") {
+      this.#virtualScrollRafId = win.requestAnimationFrame(() => {
+        this.#virtualScrollRafId = null
+        this.syncVirtualRowWindowOnScroll()
+      })
+      return
+    }
+    this.#virtualScrollTimeoutId = setTimeout(() => {
+      this.#virtualScrollTimeoutId = null
+      this.syncVirtualRowWindowOnScroll()
+    }, 16)
+  }
+
+  private updateMeasuredVirtualRowPitch(): void {
+    for (const mounted of this.#renderedRowPreviewStateByNodeId.values()) {
+      const rect = mounted.row.getBoundingClientRect?.()
+      const height = rect && Number.isFinite(rect.height) ? rect.height : 0
+      if (height >= 16 && height <= 64) {
+        // Account for the 2px flex gap between sibling rows in #rowTreeRoot.
+        this.#virtualRowPitchPx = height + 2
+        return
+      }
+    }
+  }
+
+  private resolveVirtualTreeOffsetTop(
+    container: HTMLElement,
+    scrollContainer: HTMLElement,
+    scrollTop: number,
+  ): number {
+    if (!container.parentElement) {
+      return 0
+    }
+    const treeRect = container.getBoundingClientRect?.()
+    const scrollRect = scrollContainer.getBoundingClientRect?.()
+    if (
+      !treeRect ||
+      !scrollRect ||
+      !Number.isFinite(treeRect.top) ||
+      !Number.isFinite(scrollRect.top)
+    ) {
+      return 0
+    }
+    return Math.max(0, treeRect.top - scrollRect.top + scrollTop)
+  }
+
+  private applyVirtualSpacers(
+    container: HTMLElement,
+    ownerDocument: Document,
+    topPx: number,
+    bottomPx: number,
+  ): void {
+    if (!this.#virtualTopSpacer || this.#virtualTopSpacer.ownerDocument !== ownerDocument) {
+      this.#virtualTopSpacer?.remove()
+      const spacer = ownerDocument.createElement("div")
+      spacer.setAttribute?.("class", "lmx-virtual-spacer")
+      spacer.setAttribute?.("role", "presentation")
+      spacer.setAttribute?.("aria-hidden", "true")
+      spacer.style.flexShrink = "0"
+      spacer.style.pointerEvents = "none"
+      this.#virtualTopSpacer = spacer
+    }
+    this.#virtualTopSpacer.style.height = `${topPx}px`
+    this.#virtualTopSpacer.style.display = topPx > 0 ? "block" : "none"
+    if (container.children[0] !== this.#virtualTopSpacer) {
+      if (typeof container.insertBefore === "function") {
+        container.insertBefore(this.#virtualTopSpacer, container.children[0] ?? null)
+      } else {
+        container.appendChild(this.#virtualTopSpacer)
+      }
+    }
+
+    if (!this.#virtualBottomSpacer || this.#virtualBottomSpacer.ownerDocument !== ownerDocument) {
+      this.#virtualBottomSpacer?.remove()
+      const spacer = ownerDocument.createElement("div")
+      spacer.setAttribute?.("class", "lmx-virtual-spacer")
+      spacer.setAttribute?.("role", "presentation")
+      spacer.setAttribute?.("aria-hidden", "true")
+      spacer.style.flexShrink = "0"
+      spacer.style.pointerEvents = "none"
+      this.#virtualBottomSpacer = spacer
+    }
+    this.#virtualBottomSpacer.style.height = `${bottomPx}px`
+    this.#virtualBottomSpacer.style.display = bottomPx > 0 ? "block" : "none"
+    const lastChild = container.children[container.children.length - 1]
+    if (lastChild !== this.#virtualBottomSpacer) {
+      container.appendChild(this.#virtualBottomSpacer)
+    }
+  }
+
+  private syncVirtualRowWindowOnScroll(): void {
+    if (
+      this.#disposed ||
+      !this.#virtualWindowActive ||
+      !this.#rowTreeRoot ||
+      !this.#contentRoot ||
+      this.#virtualEntries.length === 0
+    ) {
+      return
+    }
+    const container = this.#rowTreeRoot
+    const viewport = resolveVirtualScrollViewport(this.#contentRoot)
+    if (!viewport) {
+      return
+    }
+    this.updateMeasuredVirtualRowPitch()
+    const treeOffsetTop = this.resolveVirtualTreeOffsetTop(
+      container,
+      viewport.container,
+      viewport.scrollTop,
+    )
+    const nextWindow = computeVirtualRowWindow({
+      totalRows: this.#virtualEntries.length,
+      scrollTop: viewport.scrollTop,
+      viewportHeight: viewport.viewportHeight,
+      treeOffsetTop,
+      rowPitchPx: this.#virtualRowPitchPx,
+    })
+    if (
+      !nextWindow.active ||
+      (nextWindow.startIndex === this.#virtualStartIndex &&
+        nextWindow.endIndex === this.#virtualEndIndex)
+    ) {
+      return
+    }
+
+    this.#virtualStartIndex = nextWindow.startIndex
+    this.#virtualEndIndex = nextWindow.endIndex
+    const ownerDocument = container.ownerDocument
+    const actions = this.#mountedActions
+    const renameGeneration = this.#inlineRenameDomSession.generation
+    this.applyVirtualSpacers(
+      container,
+      ownerDocument,
+      nextWindow.topSpacerPx,
+      nextWindow.bottomSpacerPx,
+    )
+    reconcileRowTreeDom<ReconciledRowMeta, RenderedRowPreviewState>({
+      container,
+      ownerDocument,
+      nextEntries: this.#virtualEntries.slice(nextWindow.startIndex, nextWindow.endIndex),
+      mountedByNodeId: this.#renderedRowPreviewStateByNodeId,
+      indexOffset: 1,
+      createRecord: (entry) =>
+        this.createRenderedRowRecord(ownerDocument, entry, actions, renameGeneration),
+      onReuseRecord: (record, entry) => {
+        record.branchContext = entry.meta.branchContext
+        if (
+          record.siblingIndex !== entry.meta.siblingIndex ||
+          record.siblingCount !== entry.meta.siblingCount
+        ) {
+          record.siblingIndex = entry.meta.siblingIndex
+          record.siblingCount = entry.meta.siblingCount
+          paintRowSiblingPosition(record.row, entry.meta.siblingIndex, entry.meta.siblingCount)
+        }
+        record.renameInputForAutofocus = null
+      },
+    })
+    this.syncRowTreeActiveDescendant(container)
+  }
+
   private reconcileNodesIntoContainer(
     container: HTMLElement,
+    viewportAnchor: HTMLElement,
     nodes: readonly LayerNode[],
     selectedNodeIds: ReadonlySet<string>,
     actions: LayerManagerUiActions | undefined,
@@ -4323,6 +4583,95 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     })
 
     const renameGeneration = this.#inlineRenameDomSession.generation
+    const reuseRecord = (
+      record: RenderedRowPreviewState,
+      entry: ReconciledRowEntry<ReconciledRowMeta>,
+    ) => {
+      record.branchContext = entry.meta.branchContext
+      if (
+        record.siblingIndex !== entry.meta.siblingIndex ||
+        record.siblingCount !== entry.meta.siblingCount
+      ) {
+        record.siblingIndex = entry.meta.siblingIndex
+        record.siblingCount = entry.meta.siblingCount
+        paintRowSiblingPosition(record.row, entry.meta.siblingIndex, entry.meta.siblingCount)
+      }
+      record.renameInputForAutofocus = null
+    }
+
+    const viewport =
+      nextEntries.length >= VIRTUALIZATION_ROW_THRESHOLD
+        ? resolveVirtualScrollViewport(viewportAnchor)
+        : null
+
+    if (viewport) {
+      this.updateMeasuredVirtualRowPitch()
+      const treeOffsetTop = this.resolveVirtualTreeOffsetTop(
+        container,
+        viewport.container,
+        viewport.scrollTop,
+      )
+      let effectiveScrollTop = viewport.scrollTop
+      const targetRevealNodeId =
+        this.#pendingFocusedRowRevealNodeId ?? currentInlineRenameState?.nodeId
+      if (targetRevealNodeId) {
+        const targetIndex = nextEntries.findIndex((entry) => entry.node.id === targetRevealNodeId)
+        if (targetIndex >= 0) {
+          const comfortInsetPx = this.resolveReviewCursorComfortInset(viewport.viewportHeight)
+          const targetScrollTop = computeVirtualScrollTopForIndex({
+            totalRows: nextEntries.length,
+            targetIndex,
+            currentScrollTop: effectiveScrollTop,
+            viewportHeight: viewport.viewportHeight,
+            treeOffsetTop,
+            rowPitchPx: this.#virtualRowPitchPx,
+            comfortInsetPx,
+          })
+          if (targetScrollTop !== null) {
+            ;(viewport.container as unknown as { scrollTop: number }).scrollTop = targetScrollTop
+            effectiveScrollTop = targetScrollTop
+          }
+        }
+      }
+
+      const virtualWindow = computeVirtualRowWindow({
+        totalRows: nextEntries.length,
+        scrollTop: effectiveScrollTop,
+        viewportHeight: viewport.viewportHeight,
+        treeOffsetTop,
+        rowPitchPx: this.#virtualRowPitchPx,
+      })
+
+      if (virtualWindow.active) {
+        this.#virtualWindowActive = true
+        this.#virtualStartIndex = virtualWindow.startIndex
+        this.#virtualEndIndex = virtualWindow.endIndex
+        this.#virtualEntries = nextEntries
+        this.applyVirtualSpacers(
+          container,
+          ownerDocument,
+          virtualWindow.topSpacerPx,
+          virtualWindow.bottomSpacerPx,
+        )
+        this.ensureVirtualScrollListener(viewport.container)
+        reconcileRowTreeDom<ReconciledRowMeta, RenderedRowPreviewState>({
+          container,
+          ownerDocument,
+          nextEntries: nextEntries.slice(virtualWindow.startIndex, virtualWindow.endIndex),
+          mountedByNodeId: this.#renderedRowPreviewStateByNodeId,
+          indexOffset: 1,
+          createRecord: (entry) =>
+            this.createRenderedRowRecord(ownerDocument, entry, actions, renameGeneration),
+          onReuseRecord: reuseRecord,
+        })
+        return
+      }
+    }
+
+    if (this.#virtualWindowActive || this.#virtualTopSpacer || this.#virtualBottomSpacer) {
+      this.clearVirtualScrollState()
+    }
+
     reconcileRowTreeDom<ReconciledRowMeta, RenderedRowPreviewState>({
       container,
       ownerDocument,
@@ -4330,18 +4679,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       mountedByNodeId: this.#renderedRowPreviewStateByNodeId,
       createRecord: (entry) =>
         this.createRenderedRowRecord(ownerDocument, entry, actions, renameGeneration),
-      onReuseRecord: (record, entry) => {
-        record.branchContext = entry.meta.branchContext
-        if (
-          record.siblingIndex !== entry.meta.siblingIndex ||
-          record.siblingCount !== entry.meta.siblingCount
-        ) {
-          record.siblingIndex = entry.meta.siblingIndex
-          record.siblingCount = entry.meta.siblingCount
-          paintRowSiblingPosition(record.row, entry.meta.siblingIndex, entry.meta.siblingCount)
-        }
-        record.renameInputForAutofocus = null
-      },
+      onReuseRecord: reuseRecord,
     })
   }
 
