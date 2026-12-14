@@ -63,6 +63,7 @@ describe("Compass keyboard copy", () => {
     const partial = keyboardCopy("de", {
       features: { "select.row": { help: "Zeile wählen", ariaLabel: "  " } },
       commands: { one: "Befehl" },
+      diagnostics: { key: "Taste", none: "   " },
     })
     const row = keyboardFeatures.find(({ id }) => id === "select.row")
     const other = keyboardFeatures.find(({ id }) => id === "layer.delete")
@@ -73,6 +74,9 @@ describe("Compass keyboard copy", () => {
     expect(partial.pairs["focus.previous"]).toEqual({ next: "focus.next", help: "focus rows" })
     expect(partial.commandCount(1)).toBe("1 Befehl")
     expect(partial.commandCount(2)).toBe("2 commands")
+    expect(partial.diagnostic("key")).toBe("Taste")
+    expect(partial.diagnostic("none")).toBe(en.diagnostic("none"))
+    expect(partial.diagnostic("external")).toContain("unknown")
   })
 
   it.each([

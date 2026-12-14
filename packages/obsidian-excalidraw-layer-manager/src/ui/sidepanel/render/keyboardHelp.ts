@@ -3,11 +3,18 @@ import {
   type KeyboardFeature,
   keyboardFeatures,
   localShortcut,
-  type ShortcutBinding,
 } from "../keyboard/featureRegistry.js"
 import { type KeyboardPairs, keyboardCopy } from "../keyboard/keyboardCopy.js"
+import {
+  lookupShortcut,
+  type ShortcutDiagnostic,
+  type ShortcutQuery,
+} from "../keyboard/keyboardDiagnostics.js"
+import { bindingLabels, type KeyboardPlatform, keyLabel } from "../keyboard/keyboardLabels.js"
+import { renderShortcutLookup } from "./shortcutLookup.js"
 
 export interface KeyboardHelpCopy {
+  readonly diagnostic?: ReturnType<typeof keyboardCopy>["diagnostic"]
   readonly title: string
   readonly locale?: string
   readonly commandCount?: (count: number) => string
@@ -15,38 +22,15 @@ export interface KeyboardHelpCopy {
   readonly pairs?: KeyboardPairs
 }
 
-const arrows: Readonly<Record<string, string>> = {
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-}
-
-function keyLabel(key: string): string {
-  return arrows[key] ?? (key.length === 1 ? key.toUpperCase() : key)
-}
-
-function bindingLabels({ key, modifier }: ShortcutBinding): string[] {
-  const label = keyLabel(key)
-  switch (modifier) {
-    case "alt":
-      return [`Alt+${label}`]
-    case "shift":
-      return [`Shift+${label}`]
-    case "toggle":
-      return [`Ctrl+${label}`, `Meta+${label}`]
-    case "toggleShift":
-      return [`Ctrl+Shift+${label}`, `Meta+Shift+${label}`]
-    default:
-      return [label]
-  }
-}
-
-function shortcutLine(feature: KeyboardFeature, copy: FeatureCopy): string {
+function shortcutLine(
+  feature: KeyboardFeature,
+  copy: FeatureCopy,
+  platform: KeyboardPlatform,
+): string {
   const primary: string[] = []
   const aliases: string[] = []
   for (const binding of feature.bindings) {
-    const labels = bindingLabels(binding)
+    const labels = bindingLabels(binding, platform)
     if (
       !primary.length ||
       (binding.modifier === "plain" && feature.bindings[0]?.modifier === "plain")
@@ -59,7 +43,7 @@ function shortcutLine(feature: KeyboardFeature, copy: FeatureCopy): string {
   return `${primary.join(" / ")} ${copy.help}${suffix}`
 }
 
-function shortcutLines(copy: KeyboardHelpCopy): string[] {
+function shortcutLines(copy: KeyboardHelpCopy, platform: KeyboardPlatform): string[] {
   const count = copy.commandCount?.(keyboardFeatures.length)
   const lines = [count ? `${copy.title} (${count})` : copy.title]
   for (let index = 0; index < keyboardFeatures.length; index++) {
@@ -80,11 +64,13 @@ function shortcutLines(copy: KeyboardHelpCopy): string[] {
       first.modifier === second.modifier &&
       (first.modifier === "plain" || first.modifier === "shift")
     ) {
-      lines.push(`${bindingLabels(first)[0]}/${keyLabel(second.key)} ${pair.help}`)
+      lines.push(
+        `${bindingLabels(first, platform)[0]}/${keyLabel(second.key, platform)} ${pair.help}`,
+      )
       index++
       continue
     }
-    lines.push(shortcutLine(feature, copy.feature(feature)))
+    lines.push(shortcutLine(feature, copy.feature(feature), platform))
   }
   return lines
 }
@@ -94,10 +80,14 @@ export class SidepanelKeyboardHelp {
   #elements: { button: HTMLButtonElement; panel: HTMLDivElement } | null = null
   #restoreTarget: HTMLElement | null = null
   #unbind: (() => void) | null = null
+  #lookup: ReturnType<typeof renderShortcutLookup> | null = null
 
   constructor(
     private readonly id: string,
     private readonly copy: KeyboardHelpCopy = keyboardCopy("en"),
+    private readonly platform: KeyboardPlatform = "generic",
+    private readonly inspect: (query: ShortcutQuery) => ShortcutDiagnostic = (query) =>
+      lookupShortcut(query, null),
   ) {}
 
   hasFocus(): boolean {
@@ -128,6 +118,7 @@ export class SidepanelKeyboardHelp {
   }
 
   restoreFocus(): void {
+    if (this.#elements?.button.ariaExpanded === "true") this.#lookup?.refresh()
     const target = this.#restoreTarget
     this.#restoreTarget = null
     if (target && this.ownsTarget(target)) target.focus({ preventScroll: true })
@@ -177,7 +168,7 @@ export class SidepanelKeyboardHelp {
     panel.role = "region"
     panel.ariaLabel = this.copy.title
     panel.tabIndex = 0
-    panel.textContent = shortcutLines(this.copy).join("\n")
+    panel.textContent = shortcutLines(this.copy, this.platform).join("\n")
     Object.assign(panel.style, {
       display: "none",
       flexBasis: "100%",
@@ -199,6 +190,18 @@ export class SidepanelKeyboardHelp {
     const setExpanded = (expanded: boolean): void => {
       button.ariaExpanded = String(expanded)
       panel.style.display = expanded ? "block" : "none"
+      if (expanded) {
+        this.#lookup ??= renderShortcutLookup(
+          panel,
+          this.platform,
+          {
+            diagnostic: this.copy.diagnostic ?? keyboardCopy("en").diagnostic,
+            feature: this.copy.feature,
+          },
+          this.inspect,
+        )
+        this.#lookup.refresh()
+      }
     }
     const click = (event: MouseEvent): void => {
       event.stopPropagation()
@@ -234,6 +237,8 @@ export class SidepanelKeyboardHelp {
   }
 
   reset(): void {
+    this.#lookup?.dispose()
+    this.#lookup = null
     this.#unbind?.()
     this.#elements?.button.remove()
     this.#elements?.panel.remove()

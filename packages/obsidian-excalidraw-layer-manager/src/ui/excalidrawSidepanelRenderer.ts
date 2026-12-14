@@ -31,6 +31,7 @@ import {
   treeShortcuts,
 } from "./sidepanel/keyboard/featureRegistry.js"
 import { keyboardCopy, keyboardLocale } from "./sidepanel/keyboard/keyboardCopy.js"
+import { keyboardPlatform } from "./sidepanel/keyboard/keyboardLabels.js"
 import {
   type KeyboardShortcutContext,
   type RowSelectionGesture,
@@ -909,6 +910,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#keyboardHelp = new SidepanelKeyboardHelp(
       `${this.#rowDomIdPrefix}-help`,
       keyboardCopy(keyboardLocale(host.obsidian)),
+      keyboardPlatform(host.obsidian),
+      (query) => this.#keyboardController.inspectShortcut(query),
     )
     this.#followCanvasController = new SidepanelFollowCanvasController({
       isAuthorizedForTarget: (target) => {

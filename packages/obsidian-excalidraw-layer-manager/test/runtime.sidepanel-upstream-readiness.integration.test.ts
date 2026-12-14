@@ -92,6 +92,7 @@ const dispatchBubblingKeyEvent = (
 
 interface UpstreamFixtureOptions {
   readonly getLanguage?: () => string
+  readonly platform?: NonNullable<EaLike["obsidian"]>["Platform"]
   readonly elements?: RawExcalidrawElement[]
   readonly selectedIds?: string[]
   readonly zoomMode?: "ea" | "apiZoomToFit" | "apiScrollToContent" | "none"
@@ -166,6 +167,7 @@ const makeFixture = (document: FakeDocument, options: UpstreamFixtureOptions = {
     createSidepanelTab: () => tab.tab,
     obsidian: {
       ...(options.getLanguage ? { getLanguage: options.getLanguage } : {}),
+      ...(options.platform ? { Platform: options.platform } : {}),
       Notice: class FakeNotice {
         constructor(message: string) {
           notices.push(message)
@@ -238,6 +240,96 @@ describe("upstream readiness UX, AX, and Focus-in-drawing guarantees", () => {
     expect(panel?.textContent).toContain("Space / N / M Zeile auswählen oder abwählen")
     expect(panel?.textContent).not.toContain("select/deselect row")
     expect(f.updateScene).not.toHaveBeenCalled()
+  })
+
+  it("looks up hypothetical chords by focus without dispatching them on an Apple host", () => {
+    const f = create({ getLanguage: () => "de", platform: { isMacOS: true }, selectedIds: ["A"] })
+    const button = findButtonByTitle(f.root(), "Tastenkürzel")
+    const panel = findElements(f.root(), (el) => el.id === button?.getAttribute("aria-controls"))[0]
+    if (!button || !panel) throw new Error("Expected German help disclosure")
+    expect(findElements(panel, (el) => el.tagName === "SELECT")).toHaveLength(0)
+    button.click()
+    expect(panel.textContent).toContain("Cmd+Space Zeilenauswahl umschalten")
+    expect(panel.textContent).toContain("Ctrl+M")
+    expect(panel.textContent).toContain("Forward Delete (⌦) / Delete (⌫) Löschen")
+    const key = findElements(panel, (el) => el.getAttribute("aria-label") === "Taste")[0]
+    const result = findElements(panel, (el) => el.getAttribute("aria-live") === "polite")[0]
+    if (!key || !result) throw new Error("Expected a named picker and live results")
+    const choose = (value: string) => {
+      expect(key.children.some((option) => option.value === value)).toBe(true)
+      key.value = value
+      key.dispatchEvent(new FakeDomEvent("change"))
+    }
+    const check = (name: string, checked: boolean) => {
+      const label = findElements(panel, (el) => el.textContent === name)[0]?.parentElement
+      const input = label?.children.find((el) => el.type === "checkbox")
+      if (!input) throw new Error(`Missing ${name} checkbox`)
+      Object.assign(input, { checked })
+      input.dispatchEvent(new FakeDomEvent("change"))
+    }
+    expect(result.textContent).toBe("Ebenenbaum: Umbenennen\nNamensfeld: Umbenennen bestätigen")
+    choose("Escape")
+    expect(result.textContent).toBe(
+      "Namensfeld: Umbenennen abbrechen\nSuchfeld: Suche leeren und zu den Zeilen zurückkehren\nGeöffnete Hilfe: Tastaturhilfe schließen",
+    )
+    expect(button).toMatchObject({ ariaExpanded: "true" })
+    choose("Delete")
+    expect(result.textContent).toBe("Ebenenbaum: Löschen")
+    choose("z")
+    expect(result.textContent).toContain("Zoom anpassen")
+    check("Cmd", true)
+    expect(result.textContent).toBe("Kein passender Befehl im Layer Manager.")
+    expect(
+      findElements(panel, (el) => el.textContent?.includes("unbekannt. Siehe Obsidian") === true),
+    ).toHaveLength(1)
+    choose("m")
+    expect(result.textContent).toBe("Ebenenbaum: Zeilenauswahl umschalten")
+    check("Cmd", false)
+    check("Option", true)
+    expect(key.children.find((option) => option.value === "BracketLeft")?.textContent).toBe(
+      "Physische Taste: BracketLeft",
+    )
+    choose("BracketLeft")
+    expect(result.textContent).toBe("Ebenenbaum: Aus Gruppe verschieben")
+    expect(f.updateScene).not.toHaveBeenCalled()
+    expect(f.selectElementsInView).not.toHaveBeenCalled()
+    expect(f.viewZoomToElements).not.toHaveBeenCalled()
+    expect(f.notices).toEqual([])
+  })
+
+  it("keeps picker focus and native defaults across refresh and detaches it on disposal", async () => {
+    const f = create({ selectedIds: ["A"] })
+    const button = findButtonByTitle(f.root(), "Keyboard shortcuts")
+    if (!button) throw new Error("Expected help button")
+    button.click()
+    const key = findElements(f.root(), (el) => el.getAttribute("aria-label") === "Key")[0]
+    if (!key) throw new Error("Expected shortcut picker")
+    Object.assign(key, { nodeType: 1 }) // Simulate a descendant in the owner's DOM realm.
+    key.focus()
+    key.value = "Delete"
+    key.dispatchEvent(new FakeDomEvent("change"))
+    const result = findElements(f.root(), (el) => el.textContent === "Layer tree: delete")[0]
+    if (!result) throw new Error("Expected contextual delete result")
+    for (const name of ["Delete", "Enter", " ", "Tab"]) {
+      const event = dispatchBubblingKeyEvent(document, key, "keydown", { key: name })
+      expect(event.defaultPrevented).toBe(false)
+      expect(event.propagationStopped).toBe(true)
+    }
+    f.runtime.refresh()
+    await flushAsync()
+    expect(document.activeElement).toBe(key)
+    expect(f.root().contains(key)).toBe(true)
+    expect(key.value).toBe("Delete")
+    const escapeEvent = dispatchBubblingKeyEvent(document, key, "keydown", { key: "Escape" })
+    expect(escapeEvent.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(button)
+    expect(button).toMatchObject({ ariaExpanded: "false" })
+    expect(f.updateScene).not.toHaveBeenCalled()
+    expect(f.selectElementsInView).not.toHaveBeenCalled()
+    f.runtime.dispose()
+    key.value = "g"
+    key.dispatchEvent(new FakeDomEvent("change"))
+    expect(result.textContent).toBe("Layer tree: delete")
   })
 
   it("given a failing language API, help remains available and marked as English", () => {

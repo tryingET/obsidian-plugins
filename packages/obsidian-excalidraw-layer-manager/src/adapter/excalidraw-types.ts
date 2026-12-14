@@ -107,6 +107,12 @@ export interface ObsidianAppLike {
 
 export interface ObsidianLike {
   getLanguage?: () => string
+  Platform?: {
+    readonly isMacOS?: boolean
+    readonly isIosApp?: boolean
+    readonly isWin?: boolean
+    readonly isLinux?: boolean
+  }
   Notice?: new (message: string, timeout?: number) => unknown
   getIcon?: (iconName: string) => HTMLElement | null
   app?: ObsidianAppLike

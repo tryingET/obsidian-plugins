@@ -39,6 +39,18 @@ describe("Given an on-demand native help disclosure", () => {
     expect(panel.textContent).toContain("Meta+M")
     expect(panel.textContent).toContain("Delete / Backspace delete")
   })
+  it("When tree context is missing Then distinguish unavailable bindings from unknown external ownership", () => {
+    const { button, panel } = fixture()
+    button.click()
+    const lookup = panel.children.find((el) => el.tagName === "FIELDSET")
+    const lines = lookup?.children.map((el) => el.textContent)
+    expect(lines).toContain(
+      "Layer tree: rename (unavailable here)\nRename field: confirm inline rename",
+    )
+    expect(lines).toContain(
+      "Obsidian, Excalidraw, other plugins and the OS: unknown. Check Obsidian → Settings → Hotkeys.",
+    )
+  })
   it("When localized by feature ID Then render every binding group with the supplied copy", () => {
     const doc = new FakeDocument()
     const help = new SidepanelKeyboardHelp("localized", {

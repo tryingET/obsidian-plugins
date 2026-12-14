@@ -32,7 +32,30 @@ const compact = [
 type PairId = (typeof compact)[number][0]
 export type KeyboardPairs = Partial<Record<FeatureId, { next: FeatureId; help: string }>>
 
+type DiagnosticKey =
+  | KeyboardFeature["context"]
+  | "title"
+  | "key"
+  | "physical"
+  | "unavailable"
+  | "none"
+  | "external"
+
 const english = {
+  diagnostics: {
+    title: "Look up a shortcut by focus (read-only)",
+    key: "Key",
+    physical: "Physical key",
+    tree: "Layer tree",
+    rename: "Rename field",
+    filter: "Search field",
+    help: "Help panel (open)",
+    unavailable: "unavailable here",
+    none: "No matching Layer Manager command.",
+    external:
+      "Obsidian, Excalidraw, other plugins and the OS: unknown. Check Obsidian → Settings → Hotkeys.",
+  } satisfies Record<DiagnosticKey, string>,
+
   title: "Keyboard shortcuts",
   commands: { one: "command", other: "commands" },
   // English action text lives on the registry entries, not in a second inventory.
@@ -43,6 +66,20 @@ function phrase(help: string, ariaLabel = help): FeatureCopy {
 }
 
 const german = {
+  diagnostics: {
+    title: "Kürzel je nach Fokus nachschlagen (nur lesen)",
+    key: "Taste",
+    physical: "Physische Taste",
+    tree: "Ebenenbaum",
+    rename: "Namensfeld",
+    filter: "Suchfeld",
+    help: "Geöffnete Hilfe",
+    unavailable: "hier nicht verfügbar",
+    none: "Kein passender Befehl im Layer Manager.",
+    external:
+      "Belegung in Obsidian, Excalidraw, anderen Plugins und im Betriebssystem unbekannt. Siehe Obsidian → Einstellungen → Tastenkürzel.",
+  } satisfies Record<DiagnosticKey, string>,
+
   title: "Tastenkürzel",
   commands: { one: "Befehl", other: "Befehle" },
   pairs: {
@@ -106,6 +143,7 @@ const german = {
 }
 
 interface Translation {
+  readonly diagnostics?: Partial<Record<DiagnosticKey, string>>
   readonly title?: string
   readonly commands?: Partial<typeof english.commands>
   readonly pairs?: Partial<Record<PairId, string>>
@@ -134,6 +172,9 @@ export function keyboardCopy(
     title: translation.title?.trim() || english.title,
     pairs,
     feature,
+    diagnostic(key: DiagnosticKey): string {
+      return translation.diagnostics?.[key]?.trim() || english.diagnostics[key]
+    },
     commandCount(count: number): string {
       const form = new Intl.PluralRules(locale).select(count) === "one" ? "one" : "other"
       const noun = translation.commands?.[form]?.trim() || english.commands[form]

@@ -9,6 +9,11 @@ import {
   resolveFocusedNodeStructuralMove,
 } from "../selection/structuralMoveSelection.js"
 import { isFeatureAvailable, type TreeShortcut, treeShortcuts } from "./featureRegistry.js"
+import {
+  lookupShortcut,
+  type ShortcutDiagnostic,
+  type ShortcutQuery,
+} from "./keyboardDiagnostics.js"
 import { traceKeyboardEventIfRelevant } from "./layerManagerKeyboardEventFlightRecorder.js"
 
 export interface KeyboardShortcutContext {
@@ -132,6 +137,11 @@ export class SidepanelKeyboardShortcutController {
 
   constructor(host: SidepanelKeyboardShortcutControllerHost) {
     this.#host = host
+  }
+
+  inspectShortcut(chord: ShortcutQuery): ShortcutDiagnostic {
+    const context = this.#host.getKeyboardContext()
+    return lookupShortcut(chord, context && { host: this.#host, actions: context.actions })
   }
 
   handleContentKeydown(event: KeyboardEvent): void {
