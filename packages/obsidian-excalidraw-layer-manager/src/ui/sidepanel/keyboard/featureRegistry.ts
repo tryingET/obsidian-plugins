@@ -285,6 +285,13 @@ export interface TreeShortcut {
   readonly binding: ShortcutBinding
 }
 
+// Only these non-mutating, single-key tree commands are editable. Never rewrite inventory.
+export const editableFeatures = inventory.filter(
+  (feature) => feature.id === "filter.focus" || feature.id === "tree.reveal",
+)
+export type EditableId = (typeof editableFeatures)[number]["id"]
+export type TreeOverrides = ReadonlyMap<FeatureId, TreeShortcut>
+
 const byKey = new Map<string, TreeShortcut>()
 const byAltCode = new Map<string, TreeShortcut>()
 for (const feature of inventory) {
@@ -338,7 +345,10 @@ function altMoves(event: ShortcutEvent): TreeShortcut[] {
 }
 
 /** Match only. The controller checks handler availability, focus, IME, repeat and claims. */
-export function treeShortcuts(event: ShortcutEvent): readonly TreeShortcut[] {
+export function treeShortcuts(
+  event: ShortcutEvent & Partial<Pick<KeyboardEvent, "getModifierState">>,
+  overrides?: TreeOverrides,
+): readonly TreeShortcut[] {
   const toggle = event.ctrlKey || event.metaKey
   if (event.altKey && (toggle || event.shiftKey)) return []
   const matches = event.altKey ? altMoves(event) : []
@@ -359,7 +369,23 @@ export function treeShortcuts(event: ShortcutEvent): readonly TreeShortcut[] {
         ? "shift"
         : "plain"
   const shortcut = byKey.get(`${modifier}:${key}`)
-  if (shortcut) matches.push(shortcut)
+  if (shortcut && !overrides?.has(shortcut.feature.id)) matches.push(shortcut)
+  // Logical letters only. Never reinterpret a physical alias (even Space), Alt fallback,
+  // AltGraph output or a non-ASCII key that happens to case-fold to a Latin letter.
+  if (
+    overrides?.size &&
+    !shortcut &&
+    !event.altKey &&
+    modifier === "plain" &&
+    !space &&
+    /^[a-zA-Z]$/.test(event.key) &&
+    !event.getModifierState?.("AltGraph")
+  ) {
+    for (const candidate of overrides.values()) {
+      if (candidate.binding.key === key) matches.push(candidate)
+    }
+  }
+
   // Hosts without the optional all-rows operation still navigate the single row.
   if (shortcut?.feature.id === "tree.expandAll" || shortcut?.feature.id === "tree.collapseAll") {
     const single = byKey.get(`plain:${key}`)

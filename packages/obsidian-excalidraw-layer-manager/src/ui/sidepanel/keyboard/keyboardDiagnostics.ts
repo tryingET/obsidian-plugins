@@ -3,6 +3,7 @@ import {
   type KeyboardFeature,
   keyboardFeatures,
   localShortcut,
+  type TreeOverrides,
   treeShortcuts,
 } from "./featureRegistry.js"
 
@@ -27,9 +28,10 @@ export interface ShortcutDiagnostic {
 export function lookupShortcut(
   chord: ShortcutQuery,
   tree: TreeCapabilities | null,
+  overrides?: TreeOverrides,
 ): ShortcutDiagnostic {
   const local: LocalMatch[] = []
-  const candidates = treeShortcuts(chord)
+  const candidates = treeShortcuts(chord, overrides)
   // Match dispatch precedence, including fallback to single-row navigation.
   const active =
     tree &&

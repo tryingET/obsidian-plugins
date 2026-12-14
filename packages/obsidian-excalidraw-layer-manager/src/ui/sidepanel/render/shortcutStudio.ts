@@ -1,8 +1,10 @@
-import { type FeatureId, keyboardFeatures } from "../keyboard/featureRegistry.js"
+import { type EditableId, type FeatureId, keyboardFeatures } from "../keyboard/featureRegistry.js"
 import { keyboardCopy } from "../keyboard/keyboardCopy.js"
 import type { ShortcutDiagnostic, ShortcutQuery } from "../keyboard/keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform } from "../keyboard/keyboardLabels.js"
+import type { LocalBindings } from "../keyboard/localBindings.js"
 import { hasLocalHandler, referenceCaps, searchTokens } from "../keyboard/shortcutReference.js"
+import { renderShortcutEditor } from "./shortcutEditor.js"
 import { type DiscoveryPort, renderShortcutHints } from "./shortcutHints.js"
 import { renderShortcutLookup } from "./shortcutLookup.js"
 import { renderShortcutPractice } from "./shortcutPractice.js"
@@ -41,6 +43,7 @@ export function renderShortcutStudio(
   copy: StudioCopy,
   inspect: (query: ShortcutQuery) => ShortcutDiagnostic,
   discovery?: DiscoveryPort,
+  bindings?: LocalBindings,
 ) {
   const doc = panel.ownerDocument
   const english = keyboardCopy("en")
@@ -93,16 +96,22 @@ export function renderShortcutStudio(
     // Don't depend on punctuation verbosity or adjacency to convey keys and alternatives.
     const alternatives = keys.appendChild(doc.createElement("span"))
     alternatives.setAttribute("class", "lmx-studio-spoken")
-    const caps = feature.bindings
-      .flatMap((binding) => referenceCaps(binding, platform, copy.studio))
-      .map((cap) => {
-        const element = keys.appendChild(doc.createElement("kbd"))
-        element.textContent = cap.label
-        element.setAttribute("aria-hidden", "true")
-        return { element, matches: cap.matches, spoken: cap.spoken }
-      })
-    alternatives.textContent = caps.map((cap) => cap.spoken).join(` ${copy.studio("or")} `)
+    const current = () => bindings?.overrides.get(feature.id)?.feature ?? feature
+    const renderCaps = () => {
+      const caps = current()
+        .bindings.flatMap((binding) => referenceCaps(binding, platform, copy.studio))
+        .map((cap) => {
+          const element = keys.appendChild(doc.createElement("kbd"))
+          element.textContent = cap.label
+          element.setAttribute("aria-hidden", "true")
+          return { element, matches: cap.matches, spoken: cap.spoken }
+        })
+      alternatives.textContent = caps.map((cap) => cap.spoken).join(` ${copy.studio("or")} `)
 
+      return caps
+    }
+    let active = current()
+    let caps = renderCaps()
     const terms = [
       action.help,
       action.ariaLabel,
@@ -129,7 +138,12 @@ export function renderShortcutStudio(
         return visible
       },
       refresh() {
-        const available = hasLocalHandler(feature, inspect)
+        if (active !== current()) {
+          active = current()
+          for (const cap of caps) cap.element.remove()
+          caps = renderCaps()
+        }
+        const available = hasLocalHandler(active, inspect)
         if (row.getAttribute("data-available") === String(available)) return
         row.setAttribute("data-available", String(available))
         context.textContent = available ? focus : `${focus} (${copy.diagnostic("unavailable")})`
@@ -150,6 +164,11 @@ export function renderShortcutStudio(
     search.focus()
   }
   const lookup = renderShortcutLookup(panel, platform, copy, inspect)
+  const editor = bindings && renderShortcutEditor(panel, header, platform, copy, bindings)
+  const refreshCommands = () => {
+    for (const row of rows) row.refresh()
+    lookup.refresh()
+  }
   // Retain the compact, copyable pre-Studio reference without duplicating it in the tab flow.
   if (plainText) {
     const compact = panel.appendChild(doc.createElement("details"))
@@ -166,13 +185,18 @@ export function renderShortcutStudio(
     },
     refresh() {
       hints?.refresh()
-      for (const row of rows) row.refresh()
-      lookup.refresh()
+      refreshCommands()
+    },
+    bindingsChanged(changed: EditableId | null) {
+      editor?.refresh(changed)
+      refreshCommands()
+      filter()
     },
     dispose() {
       search.removeEventListener("input", filter)
       clear.removeEventListener("click", reset)
       check.removeEventListener("click", lookup.focus)
+      editor?.dispose()
       hints?.dispose()
       disposePractice()
       lookup.dispose()

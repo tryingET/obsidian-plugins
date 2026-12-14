@@ -57,6 +57,25 @@ const english = {
     clear: "Clear search",
     check: "Check a shortcut",
     compact: "All shortcuts as plain text",
+    editKeys: "Edit tree shortcuts",
+    editScope:
+      "Only these two actions can be changed, and only in the layer tree. Choose a letter (A–Z) without modifiers. The letter follows your keyboard layout, not the physical key. If / needs Shift, choose a letter instead.",
+    editReserved:
+      "Default keys stay reserved. To restore one action, choose its default and apply.",
+    editHandoff:
+      "Only local conflicts are checked. To change Obsidian commands, go to Obsidian → Settings → Hotkeys.",
+    defaultKey: "default",
+    activeKey: "Active",
+    applyKey: "Apply",
+    conflictKey: "Not changed. Key reserved for",
+    invalidKey: "Unsupported key. No changes made.",
+    appliedKey: "Applied",
+    resetKeys: "Reset both tree shortcuts",
+    restoredKeys: "Tree shortcuts restored to defaults.",
+    keysLocal: "Saved locally for this vault on this device.",
+    keysMemory: "Temporary only. Changes won’t be saved.",
+    keysError:
+      "Could not read or save shortcuts. Defaults are active now. Reset both to clear saved changes; otherwise old settings may return on reload.",
     maps: "Two maps, one canvas",
     overview:
       "In the layer tree, switch either map on or off independently. Both show the same drawing.",
@@ -149,6 +168,25 @@ const german = {
     clear: "Suche löschen",
     check: "Kürzel prüfen",
     compact: "Alle Tastenkürzel als Text",
+    editKeys: "Baumkürzel ändern",
+    editScope:
+      "Nur diese beiden Befehle lassen sich ändern. Die Kürzel gelten nur im Ebenenbaum. Wähle einen Buchstaben (A–Z) ohne Zusatztaste. Es zählt der Buchstabe deines Tastaturlayouts, nicht die Position der Taste. Brauchst du für / die Umschalttaste, wähle stattdessen einen Buchstaben.",
+    editReserved:
+      "Standardtasten bleiben reserviert. Für einen einzelnen Befehl wähle die Standardtaste und bestätige mit Übernehmen.",
+    editHandoff:
+      "Hier werden nur lokale Konflikte geprüft. Kürzel für Obsidian-Befehle änderst du unter Obsidian → Einstellungen → Tastenkürzel.",
+    defaultKey: "Standard",
+    activeKey: "Aktiv",
+    applyKey: "Übernehmen",
+    conflictKey: "Nicht geändert. Taste reserviert für",
+    invalidKey: "Taste nicht unterstützt. Nichts geändert.",
+    appliedKey: "Übernommen",
+    resetKeys: "Beide Baumkürzel zurücksetzen",
+    restoredKeys: "Beide Baumkürzel sind wieder auf Standard gesetzt.",
+    keysLocal: "Lokal für diesen Vault auf diesem Gerät gespeichert.",
+    keysMemory: "Nur vorübergehend. Änderungen werden nicht gespeichert.",
+    keysError:
+      "Kürzel konnten nicht gelesen oder gespeichert werden. Die Standardtasten sind jetzt aktiv. Setze beide Kürzel zurück, sonst können alte Einstellungen beim Neuladen wieder erscheinen.",
     maps: "Zwei Karten, eine Zeichnung",
     overview:
       "Im Ebenenbaum kannst du beide Karten unabhängig voneinander ein- und ausblenden. Sie zeigen dieselbe Zeichnung.",

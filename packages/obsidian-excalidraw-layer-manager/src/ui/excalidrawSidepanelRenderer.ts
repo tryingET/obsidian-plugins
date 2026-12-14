@@ -39,6 +39,7 @@ import {
   SidepanelKeyboardShortcutController,
 } from "./sidepanel/keyboard/keyboardShortcutController.js"
 import { traceKeyboardEventIfRelevant } from "./sidepanel/keyboard/layerManagerKeyboardEventFlightRecorder.js"
+import { bindingsFor } from "./sidepanel/keyboard/localBindings.js"
 import { discoveryFor } from "./sidepanel/keyboard/shortcutDiscovery.js"
 import {
   SIDEPANEL_ROOT_ID,
@@ -911,13 +912,16 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     private readonly lifecycle?: SidepanelLifecycleCallbacks,
   ) {
     this.#host = host
-    this.#discovery = discoveryFor(resolveActiveWorkspaceApp(host) ?? undefined)
+    const app = resolveActiveWorkspaceApp(host) ?? undefined
+    const bindings = bindingsFor(app)
+    this.#discovery = discoveryFor(app)
     this.#keyboardHelp = new SidepanelKeyboardHelp(
       `${this.#rowDomIdPrefix}-help`,
       keyboardCopy(keyboardLocale(host.obsidian)),
       keyboardPlatform(host.obsidian),
       (query) => this.#keyboardController.inspectShortcut(query),
       { policy: this.#discovery, available: (id) => this.canTeachShortcut(id) },
+      bindings,
     )
     this.#followCanvasController = new SidepanelFollowCanvasController({
       isAuthorizedForTarget: (target) => {
@@ -1091,6 +1095,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     })
 
     this.#keyboardController = new SidepanelKeyboardShortcutController({
+      bindings,
       getKeyboardContext: () => this.#keyboardContext,
       resolveKeyboardContext: (context) => this.resolveKeyboardContext(context),
       getFocusedNodeId: () => this.#focusedNodeId,

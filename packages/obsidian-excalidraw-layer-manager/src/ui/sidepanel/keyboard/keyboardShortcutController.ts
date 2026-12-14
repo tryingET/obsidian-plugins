@@ -15,6 +15,7 @@ import {
   type ShortcutQuery,
 } from "./keyboardDiagnostics.js"
 import { traceKeyboardEventIfRelevant } from "./layerManagerKeyboardEventFlightRecorder.js"
+import type { LocalBindings } from "./localBindings.js"
 
 export interface KeyboardShortcutContext {
   readonly actions: LayerManagerUiActions
@@ -71,6 +72,7 @@ const findVisibleNodeIndex = (nodes: readonly LayerNode[], targetId: string | nu
 }
 
 interface SidepanelKeyboardShortcutControllerHost {
+  readonly bindings?: LocalBindings
   getKeyboardContext: () => KeyboardShortcutContext | null
   resolveKeyboardContext: (context: KeyboardShortcutContext) => KeyboardShortcutContext
 
@@ -141,7 +143,11 @@ export class SidepanelKeyboardShortcutController {
 
   inspectShortcut(chord: ShortcutQuery): ShortcutDiagnostic {
     const context = this.#host.getKeyboardContext()
-    return lookupShortcut(chord, context && { host: this.#host, actions: context.actions })
+    return lookupShortcut(
+      chord,
+      context && { host: this.#host, actions: context.actions },
+      this.#host.bindings?.overrides,
+    )
   }
 
   handleContentKeydown(event: KeyboardEvent): void {
@@ -181,7 +187,7 @@ export class SidepanelKeyboardShortcutController {
       return
     }
 
-    const candidates = treeShortcuts(event)
+    const candidates = treeShortcuts(event, this.#host.bindings?.overrides)
     if (this.shouldIgnoreKeydown(event, candidates.length > 0)) return
 
     const context = this.#host.resolveKeyboardContext(baseContext)

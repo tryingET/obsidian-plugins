@@ -11,6 +11,7 @@ import {
   type ShortcutQuery,
 } from "../keyboard/keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform, keyLabel } from "../keyboard/keyboardLabels.js"
+import type { LocalBindings } from "../keyboard/localBindings.js"
 import type { DiscoveryPort } from "./shortcutHints.js"
 import { renderShortcutStudio } from "./shortcutStudio.js"
 
@@ -46,14 +47,21 @@ function shortcutLine(
   return `${primary.join(" / ")} ${copy.help}${suffix}`
 }
 
-function shortcutLines(copy: KeyboardHelpCopy, platform: KeyboardPlatform): string[] {
+function shortcutLines(
+  copy: KeyboardHelpCopy,
+  platform: KeyboardPlatform,
+  bindings?: LocalBindings,
+): string[] {
+  const features = keyboardFeatures.map(
+    (feature) => bindings?.overrides.get(feature.id)?.feature ?? feature,
+  )
   const count = copy.commandCount?.(keyboardFeatures.length)
   const lines = [count ? `${copy.title} (${count})` : copy.title]
   for (let index = 0; index < keyboardFeatures.length; index++) {
-    const feature = keyboardFeatures[index]
+    const feature = features[index]
     if (!feature) continue
     const pair = copy.pairs?.[feature.id]
-    const next = keyboardFeatures[index + 1]
+    const next = features[index + 1]
     const first = feature.bindings[0]
     const second = next?.bindings[0]
     // Compact only compatible neighbors; never hide a remapped key or an alias.
@@ -92,6 +100,7 @@ export class SidepanelKeyboardHelp {
     private readonly inspect: (query: ShortcutQuery) => ShortcutDiagnostic = (query) =>
       lookupShortcut(query, null),
     private readonly discovery?: DiscoveryPort,
+    private readonly bindings?: LocalBindings,
   ) {}
 
   hasFocus(): boolean {
@@ -172,7 +181,14 @@ export class SidepanelKeyboardHelp {
     panel.role = "region"
     panel.ariaLabel = this.copy.title
     panel.tabIndex = 0
-    panel.textContent = shortcutLines(this.copy, this.platform).join("\n")
+    const compact = () => shortcutLines(this.copy, this.platform, this.bindings).join("\n")
+    panel.textContent = compact()
+    // Studio moves this text node into a disclosure; never overwrite the live controls.
+    const plainText = panel.firstChild
+    const unsubscribe = this.bindings?.subscribe((changed) => {
+      if (plainText) plainText.textContent = compact()
+      this.#studio?.bindingsChanged(changed)
+    })
     Object.assign(panel.style, {
       display: "none",
       flexBasis: "100%",
@@ -201,6 +217,7 @@ export class SidepanelKeyboardHelp {
           { ...keyboardCopy("en"), ...this.copy },
           this.inspect,
           this.discovery,
+          this.bindings,
         )
         this.#studio.open(trusted)
         this.#studio.refresh()
@@ -235,6 +252,7 @@ export class SidepanelKeyboardHelp {
       element.addEventListener("keyup", isolate)
     }
     this.#unbind = () => {
+      unsubscribe?.()
       button.removeEventListener("click", click)
       for (const element of keyTargets) {
         element.removeEventListener("keydown", keydown)
