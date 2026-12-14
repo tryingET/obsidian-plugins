@@ -211,4 +211,28 @@ describe("ts-quality wrapper monorepo diff coordinates", () => {
     expect(diff).not.toContain(" // separation 9")
     expect(diff).not.toContain(" // separation 11")
   })
+
+  it("stays deterministic under hostile git config, excludes deletions, and uses maxSites=25", () => {
+    git("config", "diff.mnemonicPrefix", "true")
+    git("config", "color.ui", "always")
+    git("config", "core.quotePath", "true")
+    git("config", "diff.external", "/nonexistent-ext-diff-binary")
+
+    put(join(packageRoot, "src/obsolete.ts"), "export const oldValue = 1\n")
+    commit("add obsolete")
+
+    put(join(packageRoot, "src/main.ts"), bodyEditSource)
+    rmSync(join(packageRoot, "src/obsolete.ts"))
+    const result = runWrapper()
+    expect(result.status, result.stderr).toBe(0)
+
+    const { config, diff } = capturedReview()
+    expect(config.mutations.maxSites).toBe(25)
+    expect(config.changeSet.files).toEqual(["src/main.ts"])
+    expect(diff).toContain("diff --git a/src/main.ts b/src/main.ts")
+    expect(diff).toContain("--- a/src/main.ts\n+++ b/src/main.ts")
+    expect(diff).not.toContain("\u001b[")
+    expect(diff).not.toContain("obsolete.ts")
+    expect(addedSpans(diff).some((span) => span.start <= 43 && span.end >= 43)).toBe(true)
+  })
 })

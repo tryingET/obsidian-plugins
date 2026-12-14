@@ -59,7 +59,15 @@ const resolveDiffRangeArgs = () => {
   }
 
   const worktreeDirty =
-    runStatus("git", ["diff", "--quiet", "HEAD", "--", `${packageRootFromRepo}/src`]) !== 0
+    runStatus("git", [
+      "diff",
+      "--quiet",
+      "--no-ext-diff",
+      "--diff-filter=ACMR",
+      "HEAD",
+      "--",
+      `${packageRootFromRepo}/src`,
+    ]) !== 0
 
   if (worktreeDirty) {
     return {

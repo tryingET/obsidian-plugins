@@ -60,6 +60,8 @@ npm run build            # Generate dist/LayerManager.md; does not activate it
 
 `npm run check` includes an external strict documentation checker when package docs are dirty. That checker is not bundled in the repository; a clean-checkout CI pass does not prove it ran. The [verification guide](docs/guides/verification.md) explains the exact detection behavior, local prerequisites, and real-host matrix.
 
+`npm run quality:ts` runs `build/run-ts-quality.mjs` over tracked `src/` diffs (`-U0`, `--diff-filter=ACMR`, `mutations.maxSites: 25`). In `HEAD (worktree)` mode, untracked new files under `src/` are not synthesized into `git diff`; stage (`git add`) or commit them before running `quality:ts` if you want them included in the change set.
+
 ## Documentation and source ownership
 
 Start at the [documentation index](docs/README.md). Current references describe published code; dated investigations retain their historical conclusions and are marked accordingly. The [import record](docs/project/import-origin.md) explains the package's origin. The [package boundary](docs/project/script-style-package-boundary.md) explains why it remains a script.

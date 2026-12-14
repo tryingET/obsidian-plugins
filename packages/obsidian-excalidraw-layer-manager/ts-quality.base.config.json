@@ -8,7 +8,7 @@
     "testCommand": ["npm", "test"],
     "coveredOnly": true,
     "timeoutMs": 60000,
-    "maxSites": 5,
+    "maxSites": 25,
     "runtimeMirrorRoots": ["dist"]
   },
   "policy": {
