@@ -32,7 +32,7 @@ const SIDEPANEL_STYLESHEET_CSS = `
 }
 
 #lmx-sidepanel-content-root .lmx-studio:focus-visible,
-#lmx-sidepanel-content-root .lmx-studio :is(input, select, button, summary, ul):focus-visible {
+#lmx-sidepanel-content-root .lmx-studio :is(input, select, button, summary, ul, .lmx-sample):focus-visible {
   outline: 2px solid var(--interactive-accent, currentColor);
   outline-offset: 2px;
 }
@@ -126,6 +126,78 @@ const SIDEPANEL_STYLESHEET_CSS = `
   font-weight: bold;
   background: var(--background-modifier-active-hover, transparent);
   border-color: var(--interactive-accent, currentColor);
+}
+
+#lmx-sidepanel-content-root .lmx-studio button[data-next=true] {
+  outline: 1px dashed currentColor;
+  font-weight: bold;
+}
+
+#lmx-sidepanel-content-root .lmx-studio button[aria-pressed=true] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample {
+  white-space: normal;
+  cursor: pointer;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border, currentColor);
+  border-radius: 4px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-maps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: end;
+  gap: 6px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-maps > div {
+  flex: 1 1 7em;
+  max-width: 14em;
+  min-width: 0;
+  text-align: center;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 2;
+  overflow: hidden;
+  background: var(--background-secondary, transparent);
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > * {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > span {
+  display: grid;
+  place-items: center;
+  border-radius: 20%;
+  font-size: min(1em, 9cqi);
+  line-height: 1;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > [data-focus=true] {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > [data-selected=true] {
+  font-weight: bold;
+  text-decoration: underline;
+  background: var(--interactive-accent, Highlight);
+  color: var(--text-on-accent, HighlightText);
+  outline-color: var(--text-normal, CanvasText);
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > div {
+  border-style: dashed;
 }
 
 #lmx-sidepanel-content-root .lmx-filter-controls {

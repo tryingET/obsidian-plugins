@@ -332,6 +332,73 @@ describe("upstream readiness UX, AX, and Focus-in-drawing guarantees", () => {
     expect(result.textContent).toBe("Layer tree: delete")
   })
 
+  it("keeps practice off live scene, selection, zoom, follow and map handlers through capture and refresh", async () => {
+    const f = create({ selectedIds: ["A"], zoomMode: "apiScrollToContent" })
+    const trigger = findButtonByTitle(f.root(), "Keyboard shortcuts")
+    if (!trigger) throw new Error("Missing keyboard help")
+    const original = structuredClone(f.elements)
+    const toolbar = () =>
+      ["Toggle selection preview", "Follow on canvas (Shift+Z)"].map((title) =>
+        findButtonByTitle(f.root(), title)?.getAttribute("aria-pressed"),
+      )
+    const liveToggles = toolbar()
+    for (const pressed of liveToggles) expect(["true", "false"]).toContain(pressed)
+    const status = getStatusLiveRegion(f.root()).textContent
+    trigger.click()
+    const pad = findElements(f.root(), (el) => el.getAttribute("class") === "lmx-sample")[0]
+    if (!pad?.parentElement) throw new Error("Missing sample")
+    Object.assign(pad, { nodeType: 1 })
+    const details = pad.parentElement
+    Object.assign(details, { open: true })
+    pad.focus()
+    const press = (key: string, shiftKey = false) => {
+      // The fake DOM does not propagate. Exercise document capture *before* target/bubble.
+      const event = new FakeDomEvent("keydown", { key, shiftKey })
+      event.target = pad as unknown as EventTarget
+      document.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+      expect(event.propagationStopped).toBe(false)
+      let node: FakeDomElement | null = pad
+      while (node && !event.propagationStopped) {
+        node.dispatchEvent(event)
+        node = node.parentElement
+      }
+      expect(event.propagationStopped).toBe(true)
+      return event.defaultPrevented
+    }
+    for (const key of ["ArrowDown", " ", "p", "P", "ArrowDown", "z", "Z", "ArrowUp"]) {
+      expect(press(key, key === "P" || key === "Z")).toBe(true)
+      expect(getStatusLiveRegion(f.root()).textContent).toBe(status)
+      expect(toolbar()).toEqual(liveToggles)
+    }
+    for (const key of ["Delete", "Backspace", "g", "Enter", "Tab"]) expect(press(key)).toBe(false)
+    const completed = () =>
+      findElements(pad, (el) => el.textContent?.startsWith("Practice complete") === true)
+    expect(completed()).toHaveLength(1)
+    await flushAsync()
+    expect(getStatusLiveRegion(f.root()).textContent).toBe(status)
+    expect(toolbar()).toEqual(liveToggles)
+    f.runtime.refresh()
+    await flushAsync()
+    expect(document.activeElement).toBe(pad)
+    expect(f.root().contains(pad)).toBe(true)
+    expect(completed()).toHaveLength(1)
+    const controls = findElements(details, (el) => el.tagName === "BUTTON")
+    expect(controls).toHaveLength(8)
+    for (const control of controls) control.click()
+    expect(completed()).toHaveLength(0)
+    expect(press("Escape")).toBe(true)
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger).toMatchObject({ ariaExpanded: "false" })
+    await flushAsync()
+    expect(toolbar()).toEqual(liveToggles)
+    expect(f.elements).toEqual(original)
+    expect(f.updateScene).not.toHaveBeenCalled()
+    expect(f.selectElementsInView).not.toHaveBeenCalled()
+    expect(f.scrollToContent).not.toHaveBeenCalled()
+    expect(f.notices).toEqual([])
+  })
+
   it("given a failing language API, help remains available and marked as English", () => {
     const f = create({
       getLanguage: () => {

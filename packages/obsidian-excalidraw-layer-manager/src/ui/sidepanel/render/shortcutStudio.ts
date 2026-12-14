@@ -4,6 +4,7 @@ import type { ShortcutDiagnostic, ShortcutQuery } from "../keyboard/keyboardDiag
 import { bindingLabels, type KeyboardPlatform } from "../keyboard/keyboardLabels.js"
 import { hasLocalHandler, referenceCaps, searchTokens } from "../keyboard/shortcutReference.js"
 import { renderShortcutLookup } from "./shortcutLookup.js"
+import { renderShortcutPractice } from "./shortcutPractice.js"
 
 type StudioCopy = Pick<
   ReturnType<typeof keyboardCopy>,
@@ -50,6 +51,7 @@ export function renderShortcutStudio(
   check.type = "button"
   check.textContent = copy.studio("check")
   renderMapGuide(panel, platform, copy)
+  const disposePractice = renderShortcutPractice(panel, platform, copy)
 
   const label = panel.appendChild(doc.createElement("label"))
   label.textContent = copy.studio("search")
@@ -164,6 +166,7 @@ export function renderShortcutStudio(
       search.removeEventListener("input", filter)
       clear.removeEventListener("click", reset)
       check.removeEventListener("click", lookup.focus)
+      disposePractice()
       lookup.dispose()
     },
   }
