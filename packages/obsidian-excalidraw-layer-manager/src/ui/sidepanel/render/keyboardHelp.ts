@@ -13,6 +13,7 @@ const SHORTCUTS = [
   "V show/hide",
   "L lock/unlock",
   "Z focus selection in drawing",
+  "P toggle selection preview",
   "/ search rows",
   "Enter rename",
   "Del delete",
@@ -79,6 +80,7 @@ export class SidepanelKeyboardHelp {
     const button = ownerDocument.createElement("button")
     button.type = "button"
     button.id = `${this.id}-button`
+    button.setAttribute?.("class", "lmx-help-btn")
     button.title = "Keyboard shortcuts"
     button.ariaLabel = "Keyboard shortcuts"
     button.ariaExpanded = "false"

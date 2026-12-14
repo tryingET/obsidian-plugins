@@ -14,6 +14,8 @@ export interface RawExcalidrawElement {
 
 export interface ExcalidrawApiLike {
   updateScene?: (scene: { elements: RawExcalidrawElement[] }) => void
+  getAppState?: () => Record<string, unknown> | undefined
+  getFiles?: () => Record<string, unknown> | undefined
   zoomToFit?: (
     elements?: readonly RawExcalidrawElement[],
     maxZoom?: number,
@@ -107,6 +109,14 @@ export interface EaLike {
     elements: RawExcalidrawElement[],
     margin?: number,
   ) => void
+  createSVG?: (
+    templatePath?: string,
+    embedFont?: boolean,
+    exportSettings?: Record<string, unknown>,
+    loader?: unknown,
+    theme?: string,
+    padding?: number,
+  ) => Promise<SVGElement | null>
 
   sidepanelTab?: ExcalidrawSidepanelTabLike | null
   createSidepanelTab?: (

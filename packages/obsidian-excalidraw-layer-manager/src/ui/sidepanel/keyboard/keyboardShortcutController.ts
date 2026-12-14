@@ -115,6 +115,7 @@ interface SidepanelKeyboardShortcutControllerHost {
     context: KeyboardShortcutContext,
   ) => Promise<void>
   focusSelectionInDrawing?: (context: KeyboardShortcutContext) => Promise<void>
+  toggleSelectionPreview?: () => void
   focusRowFilterInput?: () => boolean
 
   isTextInputTarget: (target: EventTarget | null) => boolean
@@ -524,6 +525,13 @@ export class SidepanelKeyboardShortcutController {
           "Focus in drawing failed",
           () => this.#host.focusSelectionInDrawing?.(context) ?? Promise.resolve(),
         )
+      case "p":
+        if (event.shiftKey || !this.#host.toggleSelectionPreview) {
+          return false
+        }
+        this.claimKeyboardShortcut(event)
+        this.#host.toggleSelectionPreview()
+        return true
       case "f":
         return this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
           this.runKeyboardReorder(context, event.shiftKey ? "front" : "forward"),

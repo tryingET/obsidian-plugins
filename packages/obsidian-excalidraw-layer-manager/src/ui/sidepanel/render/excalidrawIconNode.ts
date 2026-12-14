@@ -133,6 +133,22 @@ const EXCALIDRAW_LIKE_ICON_DEFINITIONS: Readonly<Record<string, ExcalidrawLikeIc
       },
     ],
   },
+  image: {
+    paths: [
+      {
+        d: "M15 8h.01",
+      },
+      {
+        d: "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z",
+      },
+      {
+        d: "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5",
+      },
+      {
+        d: "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3",
+      },
+    ],
+  },
   "zindex-send-backward": {
     paths: [
       {

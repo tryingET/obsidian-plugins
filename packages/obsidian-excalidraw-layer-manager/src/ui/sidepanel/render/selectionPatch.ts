@@ -82,7 +82,8 @@ function isToolbarAttached(
     !toolbar.moveOutOfGroupButton ||
     toolbar.moveOutOfGroupButton.parentElement !== toolbar.container ||
     (toolbar.focusInDrawingButton &&
-      toolbar.focusInDrawingButton.parentElement !== toolbar.container)
+      toolbar.focusInDrawingButton.parentElement !== toolbar.container) ||
+    (toolbar.previewToggleButton && toolbar.previewToggleButton.parentElement !== toolbar.container)
   ) {
     return false
   }

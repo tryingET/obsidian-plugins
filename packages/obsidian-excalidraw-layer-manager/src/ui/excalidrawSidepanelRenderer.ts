@@ -85,6 +85,8 @@ import {
 } from "./sidepanel/render/rowRenderer.js"
 import { renderSidepanelRowTree } from "./sidepanel/render/rowTreeRenderer.js"
 import { patchSelection, type SelectionPatchRequest } from "./sidepanel/render/selectionPatch.js"
+import { SidepanelSelectionPreview } from "./sidepanel/render/selectionPreview.js"
+import { acquireSidepanelStylesheet } from "./sidepanel/render/sidepanelStylesheet.js"
 import {
   renderSidepanelToolbar,
   type SidepanelMountedToolbarControls,
@@ -670,6 +672,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   readonly #keyboardController: SidepanelKeyboardShortcutController
   readonly #inlineRenameController: SidepanelInlineRenameController
   readonly #inlineRenameDomSession = new InlineRenameDomSession()
+  readonly #selectionPreview = new SidepanelSelectionPreview()
   readonly #dragDropController: SidepanelDragDropController
   readonly #settingsWriteQueue: SidepanelSettingsWriteQueue
   readonly #quickMovePersistenceService: SidepanelQuickMovePersistenceService
@@ -711,6 +714,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #didPersistTab = false
   #keyboardSuppressedUntilMs = 0
   #ownerDocumentWithKeyCapture: Document | null = null
+  #releaseStylesheet: (() => void) | null = null
   #selectionOverrideState: SidepanelSelectionOverrideState | null = null
   #selectionAnchorNodeId: string | null = null
   #latestSelectionResolution: SidepanelSelectionResolution | null = null
@@ -1093,6 +1097,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       focusSelectionInDrawing: async (context) => {
         await this.focusSelectionInDrawing(context.actions, context.selection)
       },
+      toggleSelectionPreview: () => {
+        this.toggleSelectionPreview()
+      },
       focusRowFilterInput: () => this.focusRowFilterInput(),
       isTextInputTarget,
       isInteractiveControlTarget,
@@ -1276,6 +1283,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           )
           this.#quickMoveShortcutHintsRendered = false
         }
+        this.syncSelectionPreview(liveRenderRoot, model, liveRenderState)
       }
     }
     let reconciled = false
@@ -1301,6 +1309,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         model.actions,
         liveRenderState,
       )
+      this.syncSelectionPreview(liveRenderRoot, model, liveRenderState)
       this.reconcileLiveRows(liveRenderRoot, model.actions, liveRenderState)
     } else if (!patched) {
       if (deferClear) this.clearLiveRows(liveRenderRoot.contentRoot)
@@ -1308,6 +1317,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       this.#latestVisibleNodes = liveRenderState.visibleNodes
       this.renderLivePanelChrome(liveRenderRoot, model.actions, liveRenderState)
       this.renderLiveRows(liveRenderRoot, model.actions, liveRenderState)
+      this.syncSelectionPreview(liveRenderRoot, model, liveRenderState)
     }
     this.finalizeLiveRender(liveRenderRoot.contentRoot, patched || reconciled)
     this.#inlineRenameDomSession.restoreFocus()
@@ -1347,7 +1357,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           this.#mountedToolbar.container ||
         (this.#mountedToolbar.focusInDrawingButton &&
           this.#mountedToolbar.focusInDrawingButton.parentElement !==
-            this.#mountedToolbar.container)
+            this.#mountedToolbar.container) ||
+        (this.#mountedToolbar.previewToggleButton &&
+          this.#mountedToolbar.previewToggleButton.parentElement !== this.#mountedToolbar.container)
       ) {
         return false
       }
@@ -1413,6 +1425,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     if (toolbar.focusInDrawingButton) {
       toolbar.focusInDrawingButton.disabled =
         selectedCount === 0 || !this.canFocusSelectionInDrawing(actions)
+    }
+    if (toolbar.previewToggleButton) {
+      toolbar.previewToggleButton.disabled = !this.canPreviewSelection(actions)
+      toolbar.previewToggleButton.setAttribute?.(
+        "aria-pressed",
+        String(this.#selectionPreview.enabled),
+      )
     }
   }
 
@@ -1498,8 +1517,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
   private clearLiveRows(contentRoot: HTMLElement): void {
     // Keep native button activation and the ARIA live region alive across refreshes.
+    const previewEl = this.#selectionPreview.element
     for (const child of Array.from(contentRoot.children)) {
-      if (child !== this.#statusHeader && child !== this.#statusLiveRegion) child.remove()
+      if (child !== this.#statusHeader && child !== this.#statusLiveRegion && child !== previewEl) {
+        child.remove()
+      }
     }
     this.#filterSection = null
     this.#filterControlsRow = null
@@ -1694,15 +1716,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
     const header = ownerDocument.createElement("div")
     this.#statusHeader = header
-    header.style.display = "flex"
-    header.style.alignItems = "center"
-    header.style.justifyContent = "space-between"
-    header.style.flexWrap = "wrap"
-    header.style.gap = "8px"
-    header.style.marginBottom = "6px"
+    header.setAttribute?.("class", "lmx-header")
 
     const title = ownerDocument.createElement("div")
-    title.style.fontWeight = "600"
+    title.setAttribute?.("class", "lmx-title")
     title.textContent = `Layer Manager · v${sceneVersion}`
     header.appendChild(title)
     const help = this.#keyboardHelp.render(ownerDocument, () =>
@@ -1860,6 +1877,71 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     return true
   }
 
+  private canPreviewSelection(actions: LayerManagerUiActions | undefined): boolean {
+    return (
+      typeof actions?.exportSelectionPreviewSvg === "function" &&
+      this.#lastRenderedSceneBinding?.state === "live"
+    )
+  }
+
+  private toggleSelectionPreview(): void {
+    if (!this.canPreviewSelection(this.#latestModel?.actions)) {
+      this.notify("Selection preview is unavailable in this Excalidraw version.")
+      return
+    }
+    const enabled = this.#selectionPreview.toggle()
+    this.#mountedToolbar?.previewToggleButton?.setAttribute?.("aria-pressed", String(enabled))
+    this.announceStatus(enabled ? "Selection preview shown." : "Selection preview hidden.")
+    if (enabled && this.#latestModel && this.#contentRoot && this.#latestSelectionResolution) {
+      const selectedNodes = resolveCurrentSidepanelSelectionNodes(this.#latestSelectionResolution)
+      this.#selectionPreview.sync({
+        container: this.#contentRoot,
+        insertBeforeNode: this.#rowTreeRoot,
+        ownerDocument: this.#contentRoot.ownerDocument,
+        selectedElementIds: this.#latestSelectionResolution.selection.elementIds,
+        selectedNodes,
+        sceneVersion: this.#latestModel.sceneVersion,
+        sceneKey: this.#lastRenderedSceneBinding?.sceneKey ?? "",
+        canFocusInDrawing: this.canFocusSelectionInDrawing(this.#latestModel.actions),
+        exportSvg: this.#latestModel.actions?.exportSelectionPreviewSvg ?? null,
+        onFocusInDrawing: () => {
+          const actions = this.#latestModel?.actions
+          const selection = this.#latestSelectionResolution?.selection
+          if (actions && selection) {
+            void this.focusSelectionInDrawing(actions, selection)
+          }
+        },
+      })
+    }
+  }
+
+  private syncSelectionPreview(
+    liveRenderRoot: SidepanelLiveRenderRoot,
+    model: RenderViewModel,
+    liveRenderState: SidepanelLiveRenderState,
+  ): void {
+    const canPreview = this.canPreviewSelection(model.actions)
+    this.#selectionPreview.sync({
+      container: liveRenderRoot.contentRoot,
+      insertBeforeNode: this.#rowTreeRoot,
+      ownerDocument: liveRenderRoot.ownerDocument,
+      selectedElementIds: liveRenderState.resolvedSelection.elementIds,
+      selectedNodes: liveRenderState.currentSelectedNodes,
+      sceneVersion: model.sceneVersion,
+      sceneKey: this.#lastRenderedSceneBinding?.sceneKey ?? "",
+      canFocusInDrawing: this.canFocusSelectionInDrawing(model.actions),
+      exportSvg: canPreview ? (model.actions?.exportSelectionPreviewSvg ?? null) : null,
+      onFocusInDrawing: () => {
+        const actions = this.#latestModel?.actions ?? model.actions
+        const selection =
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection
+        if (actions) {
+          void this.focusSelectionInDrawing(actions, selection)
+        }
+      },
+    })
+  }
+
   private renderLiveToolbar(
     container: HTMLElement,
     ownerDocument: Document,
@@ -1874,6 +1956,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       reviewScopeActive: liveRenderState.rowFilter.active,
       ungroupLikeIssue: resolveStructuralSelectionIssue(liveRenderState.resolvedSelection),
       canFocusInDrawing: this.canFocusSelectionInDrawing(actions),
+      canPreviewSelection: this.canPreviewSelection(actions),
+      previewEnabled: this.#selectionPreview.enabled,
       canPersistTab: !!this.#host.persistSidepanelTab,
       didPersistTab: this.#didPersistTab,
       canCloseTab:
@@ -1926,6 +2010,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           actions,
           this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
         )
+      },
+      onToggleSelectionPreview: async () => {
+        this.toggleSelectionPreview()
       },
       onTogglePersistLastMoveAcrossRestarts: async (nextPreference) => {
         return await this.#quickMovePersistenceService.setPersistLastMoveAcrossRestarts(
@@ -2461,6 +2548,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
   private createRowTreeRoot(ownerDocument: Document): HTMLDivElement {
     const rows = ownerDocument.createElement("div")
+    rows.setAttribute?.("class", "lmx-tree")
     rows.style.display = "flex"
     rows.style.flexDirection = "column"
     rows.style.gap = "2px"
@@ -2529,21 +2617,15 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     } else {
       section = ownerDocument.createElement("div")
       controls = ownerDocument.createElement("div")
-      controls.style.display = "flex"
-      controls.style.alignItems = "center"
-      controls.style.gap = "6px"
-      controls.style.marginBottom = "6px"
+      controls.setAttribute?.("class", "lmx-filter-controls")
 
       searchInput = ownerDocument.createElement("input")
       searchInput.type = "text"
+      searchInput.setAttribute?.("class", "lmx-filter-input")
       searchInput.value = this.#rowFilterQuery
       searchInput.placeholder = "Search layer rows"
       searchInput.ariaLabel = "Search layer rows"
       searchInput.spellcheck = false
-      searchInput.style.flex = "1"
-      searchInput.style.minWidth = "0"
-      searchInput.style.fontSize = "12px"
-      searchInput.style.padding = "3px 6px"
 
       searchInput.addEventListener("click", (event) => {
         event.stopPropagation()
@@ -2591,9 +2673,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       if (!this.#filterReviewScopeHint || this.#filterReviewScopeHint.parentElement !== section) {
         const reviewScopeHint = ownerDocument.createElement("div")
         reviewScopeHint.id = `${this.#rowDomIdPrefix}-filter-scope-hint`
-        reviewScopeHint.style.opacity = "0.65"
-        reviewScopeHint.style.fontSize = "11px"
-        reviewScopeHint.style.marginBottom = "6px"
+        reviewScopeHint.setAttribute?.("class", "lmx-filter-hint")
         reviewScopeHint.textContent =
           "Review scope only — move and toolbar commands still act on canonical selected rows."
         section.appendChild(reviewScopeHint)
@@ -2689,6 +2769,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#rememberedDestinationReconcileActor.stop()
     this.#promptInteractionService.dispose()
     this.#inlineRenameController.dispose()
+    this.#selectionPreview.dispose()
     this.#mountManager.dispose()
     this.#focusOwnership.dispose()
     this.#latestModel = null
@@ -2891,9 +2972,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       capture: true,
     })
     this.#ownerDocumentWithKeyCapture = ownerDocument
+    this.#releaseStylesheet?.()
+    this.#releaseStylesheet = acquireSidepanelStylesheet(ownerDocument)
   }
 
   private detachOwnerDocumentKeyCapture(): void {
+    this.#releaseStylesheet?.()
+    this.#releaseStylesheet = null
     const ownerDocument = this.#ownerDocumentWithKeyCapture
     if (!ownerDocument) {
       return
@@ -2979,6 +3064,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
   private clearInteractiveBindings(): void {
     this.#keyboardHelp.reset()
+    this.#selectionPreview.reset()
     this.#statusHeader = null
     this.#statusLiveRegion = null
     this.#lastFilterStatusAnnouncement = null
@@ -3342,6 +3428,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
   private resetForViewContextBoundary(): void {
     this.#keyboardHelp.reset()
+    this.#selectionPreview.reset()
     this.#statusHeader = null
     this.#statusLiveRegion = null
     this.#lastFilterStatusAnnouncement = null
@@ -4543,6 +4630,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   ): HTMLButtonElement {
     const button = ownerDocument.createElement("button")
     button.type = "button"
+    button.setAttribute?.("class", "lmx-btn")
     button.textContent = label
     button.style.fontSize = `${TOOLBAR_FONT_SIZE_PX}px`
     button.style.lineHeight = "1.2"

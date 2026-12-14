@@ -121,6 +121,9 @@ export class LayerManagerController {
   #focusElementsInDrawing:
     | ((elementIds: readonly string[]) => FocusElementsInDrawingOutcome)
     | null = null
+  #exportSelectionPreviewSvg:
+    | ((elementIds: readonly string[]) => Promise<SVGElement | null>)
+    | null = null
   #cachedUiActions: LayerManagerUiActions | null = null
   #suppressNextStoreRender = false
 
@@ -151,6 +154,15 @@ export class LayerManagerController {
       return { ok: false, reason: "capabilityMissing" }
     }
     return this.#focusElementsInDrawing(elementIds)
+  }
+
+  readonly #exportSelectionPreviewSvgAction = async (
+    elementIds: readonly string[],
+  ): Promise<SVGElement | null> => {
+    if (!this.#exportSelectionPreviewSvg) {
+      return null
+    }
+    return this.#exportSelectionPreviewSvg(elementIds)
   }
 
   readonly #toggleVisibilityNodeAction = async (nodeId: string): Promise<ExecuteIntentOutcome> => {
@@ -369,6 +381,15 @@ export class LayerManagerController {
     }
   }
 
+  setExportSelectionPreviewSvg(
+    handler: ((elementIds: readonly string[]) => Promise<SVGElement | null>) | null,
+  ): void {
+    this.#exportSelectionPreviewSvg = handler
+    if (this.#commandFacade) {
+      this.#cachedUiActions = this.buildUiActions(this.#commandFacade)
+    }
+  }
+
   setCommandFacade(commandFacade: LayerManagerCommandFacade): void {
     this.#commandFacade = commandFacade
     this.#cachedUiActions = this.buildUiActions(commandFacade)
@@ -384,6 +405,9 @@ export class LayerManagerController {
       collapseAll: this.#collapseAllAction,
       ...(this.#focusElementsInDrawing
         ? { focusElementsInDrawing: this.#focusElementsInDrawingAction }
+        : {}),
+      ...(this.#exportSelectionPreviewSvg
+        ? { exportSelectionPreviewSvg: this.#exportSelectionPreviewSvgAction }
         : {}),
       toggleVisibilityNode: this.#toggleVisibilityNodeAction,
       toggleLockNode: this.#toggleLockNodeAction,

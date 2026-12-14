@@ -44,6 +44,7 @@ export interface LayerManagerUiActions {
   readonly expandAll?: () => void
   readonly collapseAll?: () => void
   readonly focusElementsInDrawing?: (elementIds: readonly string[]) => FocusElementsInDrawingOutcome
+  readonly exportSelectionPreviewSvg?: (elementIds: readonly string[]) => Promise<SVGElement | null>
   readonly toggleVisibilityNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
   readonly toggleLockNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
   readonly renameNode: (nodeId: string, nextName: string) => Promise<ExecuteIntentOutcome>

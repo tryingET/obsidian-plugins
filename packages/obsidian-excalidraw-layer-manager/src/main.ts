@@ -1,5 +1,6 @@
-import type { EaLike, ObsidianAppLike } from "./adapter/excalidraw-types.js"
+import type { EaLike, ObsidianAppLike, RawExcalidrawElement } from "./adapter/excalidraw-types.js"
 import { type ApplyPatchOutcome, readSnapshot } from "./adapter/excalidrawAdapter.js"
+import { withIsolatedNativeStaging } from "./adapter/nativeStagingIsolation.js"
 import { buildLayerTree } from "./domain/treeBuilder.js"
 import type { ElementDTO } from "./model/entities.js"
 import { buildSceneIndexes } from "./model/indexes.js"
@@ -1061,7 +1062,124 @@ export const createLayerManagerRuntime = (
     return { ok: false, reason: "capabilityMissing" }
   }
 
+  const resolveExcalidrawLibExportToSvg = ():
+    | ((opts: Record<string, unknown>) => Promise<SVGElement | null>)
+    | null => {
+    const direct = (
+      globalThis as {
+        readonly ExcalidrawLib?: {
+          readonly exportToSvg?: (opts: Record<string, unknown>) => Promise<SVGElement | null>
+        }
+      }
+    ).ExcalidrawLib?.exportToSvg
+    if (typeof direct === "function") {
+      return direct
+    }
+    const winExport = (
+      globalThis as {
+        readonly window?: {
+          readonly ExcalidrawLib?: {
+            readonly exportToSvg?: (opts: Record<string, unknown>) => Promise<SVGElement | null>
+          }
+        }
+      }
+    ).window?.ExcalidrawLib?.exportToSvg
+    return typeof winExport === "function" ? winExport : null
+  }
+
+  const exportSelectionPreviewSvg = async (
+    elementIds: readonly string[],
+  ): Promise<SVGElement | null> => {
+    if (
+      elementIds.length === 0 ||
+      disposed ||
+      hostFocusReleased ||
+      hostContextSnapshot.state !== "live"
+    ) {
+      return null
+    }
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return null
+    }
+    if (!ensureHostViewContextState(ea).ok) {
+      return null
+    }
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return null
+    }
+
+    const idSet = new Set(elementIds)
+    const viewElements = ea.getViewElements?.() ?? []
+    const matched: RawExcalidrawElement[] = []
+    for (const element of viewElements) {
+      if (!element || element.isDeleted) continue
+      const boundContainerId =
+        element.type === "text" && typeof element["containerId"] === "string"
+          ? element["containerId"]
+          : null
+      if (idSet.has(element.id) || (boundContainerId !== null && idSet.has(boundContainerId))) {
+        matched.push(element)
+      }
+    }
+    if (matched.length === 0) {
+      return null
+    }
+
+    const api = ea.getExcalidrawAPI?.()
+    const appState = api?.getAppState?.()
+    const theme = appState?.["theme"] === "dark" ? "dark" : "light"
+    const files = api?.getFiles?.() ?? {}
+
+    const libExport = resolveExcalidrawLibExportToSvg()
+    if (libExport) {
+      return await libExport({
+        elements: matched,
+        appState: {
+          ...(appState ?? {}),
+          exportBackground: false,
+          exportWithDarkMode: theme === "dark",
+          viewBackgroundColor: "transparent",
+        },
+        files,
+        exportPadding: 10,
+        exportingFrame: null,
+        skipInliningFonts: true,
+      })
+    }
+
+    if (typeof ea.createSVG === "function") {
+      const exportPromise = withIsolatedNativeStaging(ea, (ownsStaging) => {
+        if (!ownsStaging() || !ea.elementsDict) {
+          return null
+        }
+        for (const element of matched) {
+          ea.elementsDict[element.id] = element
+        }
+        return ea.createSVG?.(
+          undefined,
+          true,
+          { withBackground: false, withTheme: true },
+          undefined,
+          theme,
+          10,
+        )
+      })
+      return exportPromise ? await exportPromise : null
+    }
+
+    return null
+  }
+
   controller.setFocusElementsInDrawing(focusElementsInDrawing)
+  if (resolveExcalidrawLibExportToSvg() !== null || typeof ea.createSVG === "function") {
+    controller.setExportSelectionPreviewSvg(exportSelectionPreviewSvg)
+  }
   controller.setCommandFacade(commands)
 
   const toggleExpanded = (nodeId: string): void => {

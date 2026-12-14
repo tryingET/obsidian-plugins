@@ -72,15 +72,8 @@ const createMetaBadge = (
   emphasis: SidepanelRowBadgeEmphasis = "default",
 ): HTMLSpanElement => {
   const badge = ownerDocument.createElement("span")
+  badge.setAttribute?.("class", `lmx-badge lmx-badge--${emphasis}`)
   badge.textContent = text
-  badge.style.display = "inline-flex"
-  badge.style.alignItems = "center"
-  badge.style.flexShrink = "0"
-  badge.style.padding = "0 4px"
-  badge.style.borderRadius = "999px"
-  badge.style.fontSize = "9px"
-  badge.style.lineHeight = "14px"
-  badge.style.letterSpacing = "0.01em"
 
   if (emphasis === "match") {
     badge.style.background = "var(--interactive-accent-hover, rgba(120,120,120,0.2))"
@@ -200,8 +193,12 @@ const resolveLockActionIcon = (state: SidepanelRowVisualState): SidepanelRowActi
   }
 }
 
-const styleRowActionButton = (button: HTMLButtonElement): void => {
+const styleRowActionButton = (button: HTMLButtonElement, kind?: "delete"): void => {
   button.tabIndex = -1
+  button.setAttribute?.(
+    "class",
+    kind === "delete" ? "lmx-row-action lmx-row-action--delete" : "lmx-row-action",
+  )
   button.style.flexShrink = "0"
   button.style.border = "1px solid var(--background-modifier-border, rgba(120,120,120,0.16))"
   button.style.background = "var(--background-primary-alt, rgba(120,120,120,0.04))"
@@ -227,6 +224,11 @@ export function paintRowSiblingPosition(
 export function paintRowFocus(row: HTMLElement, focused: boolean): void {
   row.style.outline = focused ? "2px solid var(--text-normal, rgba(255,255,255,0.92))" : ""
   row.style.outlineOffset = focused ? "-2px" : ""
+  if (focused) {
+    row.setAttribute?.("data-lmx-focused", "true")
+  } else {
+    row.removeAttribute?.("data-lmx-focused")
+  }
 }
 
 export function paintRowSelection(
@@ -272,16 +274,15 @@ export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRow
   const row = input.ownerDocument.createElement("div")
   row.id = input.rowDomId
   row.role = "treeitem"
+  row.setAttribute?.("class", "lmx-row")
+  row.setAttribute?.("data-lmx-visibility", input.nodeVisualState.visibility)
+  row.setAttribute?.("data-lmx-lock", input.nodeVisualState.lock)
   row.style.display = "flex"
   row.style.position = "relative"
-  row.style.alignItems = "center"
   row.style.gap = "3px"
   row.style.minHeight = `${input.styleConfig.rowMinHeightPx}px`
-  row.style.paddingTop = "1px"
-  row.style.paddingBottom = "1px"
   row.style.paddingLeft = `${input.depth * input.styleConfig.indentStepPx}px`
   row.style.paddingRight = "2px"
-  row.style.borderRadius = "4px"
   row.style.fontSize = `${input.styleConfig.rowFontSizePx}px`
   row.style.border = "1px solid transparent"
   row.ariaLabel = rowDescriptors.ariaLabel
@@ -355,14 +356,11 @@ const appendExpandControl = (
     const expandButton = ownerDocument.createElement("button")
     expandButton.type = "button"
     expandButton.tabIndex = -1
+    expandButton.setAttribute?.("class", "lmx-row-expand")
     expandButton.textContent = node.isExpanded ? "▾" : "▸"
     expandButton.style.minWidth = `${input.styleConfig.iconButtonSizePx}px`
     expandButton.style.minHeight = `${input.styleConfig.iconButtonSizePx}px`
     expandButton.style.fontSize = `${input.styleConfig.iconSizePx}px`
-    expandButton.style.padding = "0"
-    expandButton.style.border = "none"
-    expandButton.style.background = "transparent"
-    expandButton.style.boxShadow = "none"
     if (expandButtonLabel) {
       expandButton.ariaLabel = expandButtonLabel
     }
@@ -398,10 +396,8 @@ const appendLabelOrRenameInput = (
     renameInput.type = "text"
     renameInput.value = inlineRenameState.draft
     renameInput.ariaLabel = `Rename ${input.node.label}`
-    renameInput.style.flex = "1"
+    renameInput.setAttribute?.("class", "lmx-rename-input")
     renameInput.style.fontSize = `${input.styleConfig.rowFontSizePx}px`
-    renameInput.style.padding = "1px 3px"
-    renameInput.style.minWidth = "0"
 
     renameInput.addEventListener("click", (event) => {
       event.stopPropagation()
@@ -453,16 +449,10 @@ const appendLabelOrRenameInput = (
   }
 
   const label = input.ownerDocument.createElement("span")
+  label.setAttribute?.("class", "lmx-row-label")
   label.textContent = input.node.label
-  label.style.flex = "1"
-  label.style.minWidth = "0"
   label.style.fontSize = `${input.styleConfig.rowFontSizePx}px`
-  label.style.color = "var(--text-normal, inherit)"
   label.style.fontWeight = input.filterMatchKind === "self" ? "600" : "500"
-  label.style.paddingRight = "2px"
-  label.style.overflow = "hidden"
-  label.style.textOverflow = "ellipsis"
-  label.style.whiteSpace = "nowrap"
   label.style.opacity =
     input.nodeVisualState.visibility === "hidden"
       ? "0.6"
@@ -481,12 +471,7 @@ const appendLabelOrRenameInput = (
 
 const createMetaHost = (ownerDocument: Document): HTMLDivElement => {
   const metaHost = ownerDocument.createElement("div")
-  metaHost.style.display = "inline-flex"
-  metaHost.style.alignItems = "center"
-  metaHost.style.justifyContent = "flex-end"
-  metaHost.style.flexWrap = "wrap"
-  metaHost.style.gap = "3px"
-  metaHost.style.rowGap = "2px"
+  metaHost.setAttribute?.("class", "lmx-meta-host")
   return metaHost
 }
 
@@ -632,7 +617,7 @@ const appendRowActionButtons = (
     },
     () => actions.deleteNode(input.node.id),
   )
-  styleRowActionButton(deleteButton)
+  styleRowActionButton(deleteButton, "delete")
   row.appendChild(deleteButton)
 
   return visibilityButton

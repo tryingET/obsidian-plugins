@@ -98,6 +98,7 @@ const styleQuickMoveButton = (
   button: HTMLButtonElement,
   tone: "neutral" | "primary" = "neutral",
 ): void => {
+  button.setAttribute?.("class", tone === "primary" ? "lmx-btn lmx-btn--primary" : "lmx-btn")
   button.style.position = "relative"
   button.style.fontSize = "11px"
   button.style.lineHeight = "1.2"
@@ -117,6 +118,7 @@ const styleQuickMoveButton = (
 }
 
 const styleQuickMoveSelect = (select: HTMLSelectElement, maxWidthPx: number): void => {
+  select.setAttribute?.("class", "lmx-select")
   select.style.fontSize = "11px"
   select.style.minHeight = "20px"
   select.style.padding = "1px 4px"

@@ -7,6 +7,7 @@ export interface SidepanelMountedToolbarControls {
   readonly reorderButtons: readonly HTMLButtonElement[]
   readonly moveOutOfGroupButton: HTMLButtonElement | null
   readonly focusInDrawingButton: HTMLButtonElement | null
+  readonly previewToggleButton: HTMLButtonElement | null
 }
 
 interface SidepanelToolbarRenderInput {
@@ -17,6 +18,8 @@ interface SidepanelToolbarRenderInput {
   readonly reviewScopeActive: boolean
   readonly ungroupLikeIssue: string | null
   readonly canFocusInDrawing?: boolean
+  readonly canPreviewSelection?: boolean
+  readonly previewEnabled?: boolean
   readonly canPersistTab: boolean
   readonly didPersistTab: boolean
   readonly canCloseTab: boolean
@@ -40,6 +43,7 @@ interface SidepanelToolbarRenderInput {
   readonly onReorderSelected: (mode: ReorderMode) => Promise<void>
   readonly onUngroupLikeSelection: () => Promise<void>
   readonly onFocusSelectionInDrawing?: () => Promise<void>
+  readonly onToggleSelectionPreview?: () => Promise<void>
   readonly onTogglePersistLastMoveAcrossRestarts: (nextPreference: boolean) => Promise<boolean>
   readonly onNotify: (message: string) => void
   readonly onPersistTab: () => boolean
@@ -48,6 +52,7 @@ interface SidepanelToolbarRenderInput {
 }
 
 const styleToolbarButton = (button: HTMLButtonElement, tone: "neutral" | "primary" = "neutral") => {
+  button.setAttribute?.("class", tone === "primary" ? "lmx-btn lmx-btn--primary" : "lmx-btn")
   button.style.fontSize = "11px"
   button.style.lineHeight = "1.2"
   button.style.minHeight = "20px"
@@ -94,14 +99,9 @@ const createStyledToolbarIconButton = (
 
 export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTMLDivElement => {
   const toolbar = input.ownerDocument.createElement("div")
-  toolbar.style.display = "flex"
-  toolbar.style.flexWrap = "wrap"
-  toolbar.style.gap = "4px"
-  toolbar.style.marginBottom = "6px"
+  toolbar.setAttribute?.("class", "lmx-toolbar")
   toolbar.style.padding = "4px 6px"
   toolbar.style.borderRadius = "6px"
-  toolbar.style.border = "1px solid var(--background-modifier-border, rgba(120,120,120,0.16))"
-  toolbar.style.background = "var(--background-primary-alt, rgba(120,120,120,0.04))"
   input.container.appendChild(toolbar)
 
   if (!input.hasActions) {
@@ -112,6 +112,7 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
       reorderButtons: [],
       moveOutOfGroupButton: null,
       focusInDrawingButton: null,
+      previewToggleButton: null,
     })
     return toolbar
   }
@@ -150,6 +151,21 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
     input.selectedElementCount === 0 || input.canFocusInDrawing === false
   toolbar.appendChild(focusInDrawingButton)
 
+  const previewToggleButton = createStyledToolbarIconButton(
+    input,
+    {
+      iconName: "image",
+      fallbackLabel: "▣",
+      title: "Toggle selection preview",
+    },
+    async () => {
+      await input.onToggleSelectionPreview?.()
+    },
+  )
+  previewToggleButton.disabled = input.canPreviewSelection === false
+  previewToggleButton.setAttribute?.("aria-pressed", String(input.previewEnabled !== false))
+  toolbar.appendChild(previewToggleButton)
+
   input.onMountedControls?.({
     container: toolbar,
     hasActions: true,
@@ -157,6 +173,7 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
     reorderButtons,
     moveOutOfGroupButton,
     focusInDrawingButton,
+    previewToggleButton,
   })
 
   return toolbar
