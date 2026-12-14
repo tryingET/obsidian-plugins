@@ -24,6 +24,7 @@ import {
   SidepanelDragDropController,
 } from "./sidepanel/dragdrop/dragDropController.js"
 import { SidepanelFocusOwnershipCoordinator } from "./sidepanel/focus/focusOwnershipCoordinator.js"
+import type { DiscoveryId } from "./sidepanel/keyboard/discoveryStore.js"
 import {
   isNavigationKey,
   isSpaceShortcutEvent,
@@ -38,6 +39,7 @@ import {
   SidepanelKeyboardShortcutController,
 } from "./sidepanel/keyboard/keyboardShortcutController.js"
 import { traceKeyboardEventIfRelevant } from "./sidepanel/keyboard/layerManagerKeyboardEventFlightRecorder.js"
+import { discoveryFor } from "./sidepanel/keyboard/shortcutDiscovery.js"
 import {
   SIDEPANEL_ROOT_ID,
   type SidepanelMountHostLike,
@@ -121,6 +123,7 @@ import { SidepanelHostSelectionBridge } from "./sidepanel/selection/hostSelectio
 import {
   describeHostViewContext,
   ensureHostViewContextState,
+  resolveActiveWorkspaceApp,
   type SidepanelHostViewContextDescription,
 } from "./sidepanel/selection/hostViewContext.js"
 import { collectVisibleNodeContext } from "./sidepanel/selection/nodeContext.js"
@@ -742,6 +745,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     readonly projection: ReturnType<typeof buildSidepanelQuickMoveDestinationProjection>
   } | null = null
   readonly #rowDomIdPrefix = `lmx-row-${++nextSidepanelRendererInstanceId}`
+  readonly #discovery: ReturnType<typeof discoveryFor>
   readonly #keyboardHelp: SidepanelKeyboardHelp
 
   readonly #contentKeydownHandler = (event: KeyboardEvent): void => {
@@ -907,11 +911,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     private readonly lifecycle?: SidepanelLifecycleCallbacks,
   ) {
     this.#host = host
+    this.#discovery = discoveryFor(resolveActiveWorkspaceApp(host) ?? undefined)
     this.#keyboardHelp = new SidepanelKeyboardHelp(
       `${this.#rowDomIdPrefix}-help`,
       keyboardCopy(keyboardLocale(host.obsidian)),
       keyboardPlatform(host.obsidian),
       (query) => this.#keyboardController.inspectShortcut(query),
+      { policy: this.#discovery, available: (id) => this.canTeachShortcut(id) },
     )
     this.#followCanvasController = new SidepanelFollowCanvasController({
       isAuthorizedForTarget: (target) => {
@@ -1141,15 +1147,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       focusSelectionInDrawing: async (context) => {
         await this.focusSelectionInDrawing(context.actions, context.selection)
       },
-      toggleSelectionPreview: () => {
-        this.toggleSelectionPreview()
-      },
-      toggleBoardLocator: () => {
-        this.toggleBoardLocator()
-      },
-      toggleFollowOnCanvas: () => {
-        this.toggleFollowOnCanvas()
-      },
+      toggleSelectionPreview: (event) => this.toggleSelectionPreview(event),
+      toggleBoardLocator: (event) => this.toggleBoardLocator(event),
+      toggleFollowOnCanvas: (event) => this.toggleFollowOnCanvas(event),
       revealSelectionInTree: () => {
         this.revealSelectionInTreeOnDemand()
       },
@@ -2208,7 +2208,21 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     )
   }
 
-  private toggleFollowOnCanvas(): void {
+  private canTeachShortcut(id: DiscoveryId): boolean {
+    if (
+      this.#lastRenderedSceneBinding?.state !== "live" ||
+      !this.#renderedRowPreviewStateByNodeId.size
+    )
+      return false
+    if (id === "preview.locator") return this.#selectionPreview.locatorVisible
+    const button =
+      id === "preview.selection"
+        ? this.#mountedToolbar?.previewToggleButton
+        : this.#mountedToolbar?.followCanvasToggleButton
+    return !!button && !button.disabled
+  }
+
+  private toggleFollowOnCanvas(event?: KeyboardEvent): void {
     if (!this.canFollowOnCanvas(this.#latestModel?.actions)) {
       this.notify("Follow on canvas is unavailable in this Excalidraw version.")
       return
@@ -2222,12 +2236,21 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     if (enabled && this.#focusedNodeId) {
       this.scheduleFollowForNodeId(this.#focusedNodeId)
     }
+    if (event?.isTrusted && !event.repeat) this.#discovery.confirmed("canvas.follow")
   }
 
-  private toggleBoardLocator(): void {
+  private toggleBoardLocator(event: KeyboardEvent): void {
+    const visible = this.#selectionPreview.locatorVisible
     const enabled = this.#selectionPreview.toggleLocator()
     this.announceStatus(enabled ? "Board locator shown." : "Board locator hidden.")
     this.refreshSelectionPreviewFromLatestState()
+    if (
+      event.isTrusted &&
+      !event.repeat &&
+      this.#lastRenderedSceneBinding?.state === "live" &&
+      visible !== this.#selectionPreview.locatorVisible
+    )
+      this.#discovery.confirmed("preview.locator")
   }
 
   private scheduleFollowForNodeId(nodeId: string | null): void {
@@ -2361,7 +2384,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     )
   }
 
-  private toggleSelectionPreview(): void {
+  private toggleSelectionPreview(event?: KeyboardEvent): void {
     if (!this.canPreviewSelection(this.#latestModel?.actions)) {
       this.notify("Selection preview is unavailable in this Excalidraw version.")
       return
@@ -2370,6 +2393,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#mountedToolbar?.previewToggleButton?.setAttribute?.("aria-pressed", String(enabled))
     this.announceStatus(enabled ? "Selection preview shown." : "Selection preview hidden.")
     this.refreshSelectionPreviewFromLatestState()
+    if (event?.isTrusted && !event.repeat) this.#discovery.confirmed("preview.selection")
   }
 
   private syncSelectionPreviewPayload(input: {

@@ -14,7 +14,7 @@ export interface MasteryInput {
   readonly muted: readonly string[]
 }
 
-interface MasteryRecord {
+export interface MasteryRecord {
   readonly state: "unseen" | "introduced" | "practiced" | "mastered" | "dormant"
   readonly introductions: number
   readonly practices: number

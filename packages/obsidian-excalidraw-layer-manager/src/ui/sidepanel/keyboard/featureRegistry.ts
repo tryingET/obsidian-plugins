@@ -71,6 +71,9 @@ function local<const Id extends string, const Links extends readonly string[]>(
   return { ...tree(id, keys("any", key), help, related), context }
 }
 
+// Local Layer Manager build that added Follow and Board Locator (AK10759).
+const mapRelease = "72634953"
+
 const inventory = [
   tree(
     "focus.previous",
@@ -161,7 +164,7 @@ const inventory = [
     keys("shift", "z"),
     "toggle follow on canvas (keeps zoom)",
     ["canvas.fit"],
-    { requires: "toggleFollowOnCanvas", demo: "fit-follow" },
+    { requires: "toggleFollowOnCanvas", demo: "fit-follow", introducedIn: mapRelease },
   ),
   tree("tree.reveal", keys("plain", "s"), "reveal selection in tree", ["canvas.fit"], {
     requires: "revealSelectionInTree",
@@ -172,6 +175,7 @@ const inventory = [
   }),
   tree("preview.locator", keys("shift", "p"), "toggle board locator", ["preview.selection"], {
     requires: "toggleBoardLocator",
+    introducedIn: mapRelease,
     demo: "double-map",
   }),
   tree("filter.focus", keys("plain", "/"), "search rows", ["filter.clear"], {

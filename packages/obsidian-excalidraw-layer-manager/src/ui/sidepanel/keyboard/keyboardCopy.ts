@@ -67,6 +67,21 @@ const english = {
     fit: "Fit changes the zoom to show the selection.",
     follow: "Follow pans with the focused row without changing the zoom.",
 
+    hints: "Shortcut hints and privacy",
+    introduce: "Try in the layer tree",
+    remind: "Reminder for the layer tree",
+    release: "Added in build",
+    pause: "Turn hints and learning off",
+    releases: "Introduce newly added shortcuts",
+    mute: "Mute",
+    inspect: "Inspect local data",
+    reset: "Erase progress and restore defaults (hints on)",
+    privacy:
+      "At most one hint per opening and two per UTC day. Only preferences, counts and UTC days for these shortcuts. No history, network or sync. Turning hints off pauses learning too.",
+    local: "Stored locally for this vault on this device. Not encrypted or separated by account.",
+    memory: "Memory only. Preferences and progress may disappear when you close Layer Manager.",
+    error: "Local storage failed. Changes may not persist and old data may remain. Reset to retry.",
+
     practice: "Practice on a sample board",
     instructions:
       "Your drawing stays unchanged. Tab to or click the sample to use shortcuts, or tap the buttons. Rows: A, B, C.",
@@ -143,6 +158,23 @@ const german = {
       "Die Übersichtskarte zeigt die ganze Zeichnung. Sie markiert Auswahl, Fokus und den sichtbaren Ausschnitt, soweit bekannt.",
     fit: "Der Zoom wird an die Auswahl angepasst.",
     follow: "Die Ansicht folgt der fokussierten Zeile, der Zoom bleibt gleich.",
+
+    hints: "Kürzelhinweise und Datenschutz",
+    introduce: "Im Ebenenbaum ausprobieren",
+    remind: "Erinnerung für den Ebenenbaum",
+    release: "Neu seit Build",
+    pause: "Hinweise und Lernen ausschalten",
+    releases: "Neue Tastenkürzel vorstellen",
+    mute: "Stummschalten",
+    inspect: "Lokale Daten ansehen",
+    reset: "Fortschritt löschen und zurücksetzen (Hinweise an)",
+    privacy:
+      "Höchstens ein Hinweis pro Öffnen und zwei pro UTC-Tag. Nur Einstellungen, Zähler und UTC-Tage für diese Kürzel. Kein Verlauf, kein Netzwerk, keine Synchronisierung. Ohne Hinweise pausiert auch das Lernen.",
+    local: "Lokal für diesen Vault auf diesem Gerät. Nicht verschlüsselt oder nach Konto getrennt.",
+    memory:
+      "Nur im Arbeitsspeicher. Einstellungen und Fortschritt können beim Schließen des Layer Managers verloren gehen.",
+    error:
+      "Lokaler Speicherfehler. Änderungen sind eventuell nicht dauerhaft, alte Daten können erhalten bleiben. Zum erneuten Versuch zurücksetzen.",
 
     practice: "Auf einer Beispielzeichnung üben",
     instructions:

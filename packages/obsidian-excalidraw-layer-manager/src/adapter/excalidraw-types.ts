@@ -101,6 +101,8 @@ export interface WorkspaceLike {
 }
 
 export interface ObsidianAppLike {
+  loadLocalStorage?: (key: string) => unknown
+  saveLocalStorage?: (key: string, value: unknown) => void
   metadataCache?: MetadataCacheLike
   workspace?: WorkspaceLike
 }

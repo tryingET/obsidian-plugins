@@ -200,7 +200,7 @@ const resolveTargetViewMetadataApp = (
   return targetViewApp ?? canonicalHostApps[0] ?? null
 }
 
-const resolveActiveWorkspaceApp = (
+export const resolveActiveWorkspaceApp = (
   host: SidepanelHostViewContextHost,
   targetView: unknown = getCurrentHostTargetView(host),
 ): ObsidianAppLike | null => {

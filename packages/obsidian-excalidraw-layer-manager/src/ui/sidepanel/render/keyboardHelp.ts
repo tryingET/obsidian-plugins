@@ -11,6 +11,7 @@ import {
   type ShortcutQuery,
 } from "../keyboard/keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform, keyLabel } from "../keyboard/keyboardLabels.js"
+import type { DiscoveryPort } from "./shortcutHints.js"
 import { renderShortcutStudio } from "./shortcutStudio.js"
 
 export interface KeyboardHelpCopy {
@@ -90,6 +91,7 @@ export class SidepanelKeyboardHelp {
     private readonly platform: KeyboardPlatform = "generic",
     private readonly inspect: (query: ShortcutQuery) => ShortcutDiagnostic = (query) =>
       lookupShortcut(query, null),
+    private readonly discovery?: DiscoveryPort,
   ) {}
 
   hasFocus(): boolean {
@@ -189,7 +191,7 @@ export class SidepanelKeyboardHelp {
       lineHeight: "1.45",
       whiteSpace: "pre-line",
     })
-    const setExpanded = (expanded: boolean): void => {
+    const setExpanded = (expanded: boolean, trusted = false): void => {
       button.ariaExpanded = String(expanded)
       panel.style.display = expanded ? "block" : "none"
       if (expanded) {
@@ -198,13 +200,15 @@ export class SidepanelKeyboardHelp {
           this.platform,
           { ...keyboardCopy("en"), ...this.copy },
           this.inspect,
+          this.discovery,
         )
+        this.#studio.open(trusted)
         this.#studio.refresh()
       }
     }
     const click = (event: MouseEvent): void => {
       event.stopPropagation()
-      setExpanded(button.ariaExpanded !== "true")
+      setExpanded(button.ariaExpanded !== "true", event.isTrusted)
     }
     const keydown = (event: KeyboardEvent): void => {
       if (
@@ -217,6 +221,8 @@ export class SidepanelKeyboardHelp {
         setExpanded(false)
         button.focus({ preventScroll: true })
       }
+      // Holding Enter shouldn't generate repeated openings or spend hint slots.
+      if (event.target === button && event.key === "Enter" && event.repeat) event.preventDefault()
       // Preserve native button activation, Tab traversal and panel scrolling defaults.
       event.stopPropagation()
     }

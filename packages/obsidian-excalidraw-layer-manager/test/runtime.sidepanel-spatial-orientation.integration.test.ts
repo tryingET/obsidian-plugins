@@ -28,6 +28,10 @@ const findElements = (
 }
 
 const makeSpatialHarness = (options?: {
+  readonly app?: NonNullable<EaLike["app"]>
+  readonly viewApp?: NonNullable<EaLike["app"]>
+  readonly withThumbnail?: boolean
+  readonly withoutGeometry?: boolean
   readonly withSetViewport?: boolean
   readonly withScrollToContent?: boolean
   readonly withOnScrollChange?: boolean
@@ -130,10 +134,18 @@ const makeSpatialHarness = (options?: {
     ...(options?.withScrollToContent ? { scrollToContent } : {}),
   }
 
-  const getViewElements = vi.fn(() => elements)
-  const targetView = { excalidrawAPI: api, file: { path: "Spatial.excalidraw.md" } }
+  const getViewElements = vi.fn(() =>
+    options?.withoutGeometry ? elements.map(({ id }) => ({ id, type: "rectangle" })) : elements,
+  )
+  const targetView = {
+    ...(options?.viewApp ? { app: options.viewApp } : {}),
+    excalidrawAPI: api,
+    file: { path: "Spatial.excalidraw.md" },
+  }
 
   const ea: EaLike = {
+    ...(options?.app ? { app: options.app } : {}),
+    ...(options?.withThumbnail ? { createSVG: vi.fn() } : {}),
     targetView,
     createSidepanelTab: () =>
       tab.tab as unknown as ReturnType<NonNullable<EaLike["createSidepanelTab"]>>,
@@ -321,6 +333,107 @@ describe("LayerManager spatial orientation integration (AK10759)", () => {
     clearBtn?.click()
     await flushAsync()
     expect(filterInput?.value).toBe("")
+    h.dispose()
+  })
+
+  it("learns only completed trusted live toggles, not toolbar, camera, repeat, IME or synthetic events", () => {
+    let saved: unknown = null
+    const app = {
+      loadLocalStorage: () => saved,
+      saveLocalStorage: vi.fn((_key: string, value: unknown) => {
+        saved = value
+      }),
+    }
+    const h = makeSpatialHarness({ app, withThumbnail: true })
+    const press = (key: string, options = {}) => {
+      const event = Object.assign(
+        new FakeDomEvent("keydown", { key, shiftKey: key !== "p", ...options }),
+        { isTrusted: true },
+      )
+      h.root().dispatchEvent(event)
+      return event
+    }
+    const follow = findButtonByTitle(h.root(), "Follow on canvas (Shift+Z)")
+    follow?.dispatchEvent(Object.assign(new FakeDomEvent("click"), { isTrusted: true }))
+    expect(follow?.getAttribute("aria-pressed")).toBe("true")
+    dispatchKeydown(h.root(), "Z", { shiftKey: true })
+    h.fireCameraPan(-250, -20)
+    press("Z", { repeat: true })
+    press("p", { isComposing: true })
+    press("P", { keyCode: 229 })
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
+
+    const event = press("Z")
+    h.doc.dispatchEvent(event)
+    expect(app.saveLocalStorage).toHaveBeenCalledTimes(1)
+    expect(saved).toMatchObject({ features: { "canvas.follow": { practices: 1 } } })
+    press("P")
+    expect(saved).toMatchObject({ features: { "preview.locator": { practices: 1 } } })
+    press("p")
+    expect(saved).toMatchObject({ features: { "preview.selection": { practices: 1 } } })
+    press("p", { repeat: true })
+    expect(app.saveLocalStorage).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(saved)).not.toMatch(/Spatial|Alpha|Far Target|event|session/)
+    h.dispose()
+  })
+
+  it.each([true, false])(
+    "offers hints only for mounted live capabilities (geometry: %s)",
+    (geometry) => {
+      let saved: unknown = null
+      const app = {
+        loadLocalStorage: () => saved,
+        saveLocalStorage: vi.fn((_key: string, value: unknown) => {
+          saved = value
+        }),
+      }
+      const h = makeSpatialHarness({
+        viewApp: app,
+        withSetViewport: false,
+        withoutGeometry: !geometry,
+      })
+      const button = findElements(h.root(), (el) => el.getAttribute("class") === "lmx-help-btn")[0]
+      if (!button) throw new Error("Missing keyboard help")
+      button.click() // synthetic: construct lazy DOM to set up fake layout
+      const slot = findElements(h.root(), (el) => el.getAttribute("role") === "note")[0]
+      if (!slot?.parentElement) throw new Error("Missing hint slot")
+      vi.spyOn(slot.parentElement, "getBoundingClientRect").mockReturnValue({
+        top: 10,
+        left: 0,
+        bottom: 290,
+        right: 280,
+        height: 280,
+        width: 280,
+      })
+      Object.assign(slot, { clientHeight: 28, clientWidth: 240 })
+      button.click()
+      expect(slot.parentElement.getAttribute("class")).toBe("lmx-studio")
+      const measured = vi.spyOn(slot, "getBoundingClientRect")
+      button.dispatchEvent(Object.assign(new FakeDomEvent("click"), { isTrusted: true }))
+      expect(measured).toHaveBeenCalledTimes(geometry ? 1 : 0)
+      expect(app.saveLocalStorage).toHaveBeenCalledTimes(geometry ? 1 : 0)
+      if (geometry) {
+        expect(slot.textContent).toContain("Shift+P")
+        expect(saved).toMatchObject({ features: { "preview.locator": { introductions: 1 } } })
+      } else expect(slot).toMatchObject({ hidden: true })
+      h.dispose()
+    },
+  )
+
+  it("does not credit refused Follow or Preview, or a locator preference with no tile", () => {
+    const app = { loadLocalStorage: vi.fn(), saveLocalStorage: vi.fn() }
+    const h = makeSpatialHarness({ app, withSetViewport: false, withoutGeometry: true })
+    h.root().dispatchEvent(
+      Object.assign(new FakeDomEvent("keydown", { key: "p" }), { isTrusted: true }),
+    )
+    h.root().dispatchEvent(
+      Object.assign(new FakeDomEvent("keydown", { key: "P", shiftKey: true }), { isTrusted: true }),
+    )
+    h.root().dispatchEvent(
+      Object.assign(new FakeDomEvent("keydown", { key: "Z", shiftKey: true }), { isTrusted: true }),
+    )
+    expect(findButtonByTitle(h.root(), "Follow on canvas (Shift+Z)")?.disabled).toBe(true)
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
     h.dispose()
   })
 

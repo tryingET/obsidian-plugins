@@ -47,6 +47,14 @@ Normal user close stops the owning runtime. Explicitly running the script again 
 
 Read the [usage guide](docs/guides/usage.md), [host contract](docs/reference/runtime-and-host-contract.md), and [metadata contract](docs/reference/metadata-contract.md) for details and limitations.
 
+### Shortcut hints and privacy
+
+Open `?` → **Shortcut hints and privacy** to mute individual shortcuts, turn off both hints and learning, or disable introductions for newly added shortcuts. Help and practice always work. **Inspect local data** shows the current record and offers a reset that erases progress and restores defaults (hints on).
+
+An opening can show one applicable hint, at most twice per UTC day. Each shortcut gets at most three introductions, including its initial build announcement. Only deliberate keyboard toggles of Preview (`P`), Board Locator (`Shift+P`) and Follow (`Shift+Z`) in the live tree count. The first use stops introductions. After three uses, reminders are eligible after 14 days, then 45 and 90 days from actual displays. Muting or turning hints off pauses learning without clearing progress.
+
+The script uses Obsidian’s device-local storage for this vault (`layer-manager:shortcut-discovery:v1`), not synced script settings. It keeps preferences, feature states, capped counts and UTC days, not event history, search text or drawing data. No network calls. Local data is not encrypted or separated by account. Without the App storage API, changes last only in memory. A storage error is shown in the privacy controls; a failed reset may leave old data on disk.
+
 ## Develop and verify
 
 ```bash

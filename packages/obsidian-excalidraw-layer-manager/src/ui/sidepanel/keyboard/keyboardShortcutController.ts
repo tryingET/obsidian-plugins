@@ -111,9 +111,9 @@ interface SidepanelKeyboardShortcutControllerHost {
     context: KeyboardShortcutContext,
   ) => Promise<void>
   focusSelectionInDrawing?: (context: KeyboardShortcutContext) => Promise<void>
-  toggleSelectionPreview?: () => void
-  toggleBoardLocator?: () => void
-  toggleFollowOnCanvas?: () => void
+  toggleSelectionPreview?: (event: KeyboardEvent) => void
+  toggleBoardLocator?: (event: KeyboardEvent) => void
+  toggleFollowOnCanvas?: (event: KeyboardEvent) => void
   revealSelectionInTree?: () => void
   focusRowFilterInput?: () => boolean
 
@@ -390,7 +390,7 @@ export class SidepanelKeyboardShortcutController {
       case "canvas.follow":
         if (event.repeat) return
         this.claimKeyboardShortcut(event)
-        this.#host.toggleFollowOnCanvas?.()
+        this.#host.toggleFollowOnCanvas?.(event)
         break
       case "canvas.fit":
         this.runClaimedKeyboardUiAction(
@@ -405,11 +405,11 @@ export class SidepanelKeyboardShortcutController {
         break
       case "preview.selection":
         this.claimKeyboardShortcut(event)
-        this.#host.toggleSelectionPreview?.()
+        this.#host.toggleSelectionPreview?.(event)
         break
       case "preview.locator":
         this.claimKeyboardShortcut(event)
-        this.#host.toggleBoardLocator?.()
+        this.#host.toggleBoardLocator?.(event)
         break
       case "group.create":
         this.runClaimedKeyboardUiAction(event, "Keyboard grouping failed", () =>

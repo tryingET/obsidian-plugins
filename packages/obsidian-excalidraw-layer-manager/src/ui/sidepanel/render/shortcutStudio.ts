@@ -3,6 +3,7 @@ import { keyboardCopy } from "../keyboard/keyboardCopy.js"
 import type { ShortcutDiagnostic, ShortcutQuery } from "../keyboard/keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform } from "../keyboard/keyboardLabels.js"
 import { hasLocalHandler, referenceCaps, searchTokens } from "../keyboard/shortcutReference.js"
+import { type DiscoveryPort, renderShortcutHints } from "./shortcutHints.js"
 import { renderShortcutLookup } from "./shortcutLookup.js"
 import { renderShortcutPractice } from "./shortcutPractice.js"
 
@@ -39,6 +40,7 @@ export function renderShortcutStudio(
   platform: KeyboardPlatform,
   copy: StudioCopy,
   inspect: (query: ShortcutQuery) => ShortcutDiagnostic,
+  discovery?: DiscoveryPort,
 ) {
   const doc = panel.ownerDocument
   const english = keyboardCopy("en")
@@ -50,6 +52,7 @@ export function renderShortcutStudio(
   const check = header.appendChild(doc.createElement("button"))
   check.type = "button"
   check.textContent = copy.studio("check")
+  const hints = discovery && renderShortcutHints(panel, platform, copy, discovery)
   renderMapGuide(panel, platform, copy)
   const disposePractice = renderShortcutPractice(panel, platform, copy)
 
@@ -158,7 +161,11 @@ export function renderShortcutStudio(
   check.addEventListener("click", lookup.focus)
   filter()
   return {
+    open(trusted: boolean) {
+      hints?.open(trusted)
+    },
     refresh() {
+      hints?.refresh()
       for (const row of rows) row.refresh()
       lookup.refresh()
     },
@@ -166,6 +173,7 @@ export function renderShortcutStudio(
       search.removeEventListener("input", filter)
       clear.removeEventListener("click", reset)
       check.removeEventListener("click", lookup.focus)
+      hints?.dispose()
       disposePractice()
       lookup.dispose()
     },
