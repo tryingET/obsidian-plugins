@@ -42,6 +42,32 @@ type DiagnosticKey =
   | "external"
 
 const english = {
+  studio: {
+    title: "Shortcut Studio",
+    or: "or",
+    ArrowUp: "Up arrow",
+    ArrowDown: "Down arrow",
+    ArrowLeft: "Left arrow",
+    ArrowRight: "Right arrow",
+    "[": "Left bracket",
+    "]": "Right bracket",
+    "/": "Slash",
+
+    search: "Find a command or key",
+    clear: "Clear search",
+    check: "Check a shortcut",
+    compact: "All shortcuts as plain text",
+    maps: "Two maps, one canvas",
+    overview:
+      "In the layer tree, switch either map on or off independently. Both show the same drawing.",
+    preview:
+      "Selection preview: a close-up of the selection, or the focused layer if nothing is selected. Requires preview support.",
+    locator:
+      "Board locator: see the whole drawing, with the selection, focus and current viewport marked when available.",
+    fit: "Fit changes the zoom to show the selection.",
+    follow: "Follow pans with the focused row without changing the zoom.",
+  },
+
   diagnostics: {
     title: "Look up a shortcut by focus (read-only)",
     key: "Key",
@@ -66,6 +92,32 @@ function phrase(help: string, ariaLabel = help): FeatureCopy {
 }
 
 const german = {
+  studio: {
+    title: "Kürzelstudio",
+    or: "oder",
+    ArrowUp: "Pfeil nach oben",
+    ArrowDown: "Pfeil nach unten",
+    ArrowLeft: "Pfeil nach links",
+    ArrowRight: "Pfeil nach rechts",
+    "[": "Eckige Klammer auf",
+    "]": "Eckige Klammer zu",
+    "/": "Schrägstrich",
+
+    search: "Befehl oder Taste suchen",
+    clear: "Suche löschen",
+    check: "Kürzel prüfen",
+    compact: "Alle Tastenkürzel als Text",
+    maps: "Zwei Karten, eine Zeichnung",
+    overview:
+      "Im Ebenenbaum kannst du beide Karten unabhängig voneinander ein- und ausblenden. Sie zeigen dieselbe Zeichnung.",
+    preview:
+      "Die Vorschau zeigt die Auswahl im Detail, ohne Auswahl die fokussierte Ebene. Dafür muss die Vorschau unterstützt werden.",
+    locator:
+      "Die Übersichtskarte zeigt die ganze Zeichnung. Sie markiert Auswahl, Fokus und den sichtbaren Ausschnitt, soweit bekannt.",
+    fit: "Der Zoom wird an die Auswahl angepasst.",
+    follow: "Die Ansicht folgt der fokussierten Zeile, der Zoom bleibt gleich.",
+  } satisfies typeof english.studio,
+
   diagnostics: {
     title: "Kürzel je nach Fokus nachschlagen (nur lesen)",
     key: "Taste",
@@ -143,6 +195,7 @@ const german = {
 }
 
 interface Translation {
+  readonly studio?: Partial<typeof english.studio>
   readonly diagnostics?: Partial<Record<DiagnosticKey, string>>
   readonly title?: string
   readonly commands?: Partial<typeof english.commands>
@@ -172,6 +225,9 @@ export function keyboardCopy(
     title: translation.title?.trim() || english.title,
     pairs,
     feature,
+    studio(key: keyof typeof english.studio): string {
+      return translation.studio?.[key]?.trim() || english.studio[key]
+    },
     diagnostic(key: DiagnosticKey): string {
       return translation.diagnostics?.[key]?.trim() || english.diagnostics[key]
     },

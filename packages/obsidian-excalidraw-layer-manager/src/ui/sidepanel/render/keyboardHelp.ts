@@ -11,10 +11,12 @@ import {
   type ShortcutQuery,
 } from "../keyboard/keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform, keyLabel } from "../keyboard/keyboardLabels.js"
-import { renderShortcutLookup } from "./shortcutLookup.js"
+import { renderShortcutStudio } from "./shortcutStudio.js"
 
 export interface KeyboardHelpCopy {
   readonly diagnostic?: ReturnType<typeof keyboardCopy>["diagnostic"]
+  readonly studio?: ReturnType<typeof keyboardCopy>["studio"]
+  readonly searchTerms?: ReturnType<typeof keyboardCopy>["searchTerms"]
   readonly title: string
   readonly locale?: string
   readonly commandCount?: (count: number) => string
@@ -80,7 +82,7 @@ export class SidepanelKeyboardHelp {
   #elements: { button: HTMLButtonElement; panel: HTMLDivElement } | null = null
   #restoreTarget: HTMLElement | null = null
   #unbind: (() => void) | null = null
-  #lookup: ReturnType<typeof renderShortcutLookup> | null = null
+  #studio: ReturnType<typeof renderShortcutStudio> | null = null
 
   constructor(
     private readonly id: string,
@@ -118,7 +120,7 @@ export class SidepanelKeyboardHelp {
   }
 
   restoreFocus(): void {
-    if (this.#elements?.button.ariaExpanded === "true") this.#lookup?.refresh()
+    if (this.#elements?.button.ariaExpanded === "true") this.#studio?.refresh()
     const target = this.#restoreTarget
     this.#restoreTarget = null
     if (target && this.ownsTarget(target)) target.focus({ preventScroll: true })
@@ -181,9 +183,9 @@ export class SidepanelKeyboardHelp {
       padding: "8px 10px",
       border: "1px solid var(--background-modifier-border, rgba(120,120,120,0.18))",
       borderRadius: "6px",
-      background: "var(--background-primary, #fff)",
+      background: "var(--background-primary, transparent)",
       color: "var(--text-normal, inherit)",
-      fontSize: "11px",
+      fontSize: "var(--font-ui-small, 12px)",
       lineHeight: "1.45",
       whiteSpace: "pre-line",
     })
@@ -191,16 +193,13 @@ export class SidepanelKeyboardHelp {
       button.ariaExpanded = String(expanded)
       panel.style.display = expanded ? "block" : "none"
       if (expanded) {
-        this.#lookup ??= renderShortcutLookup(
+        this.#studio ??= renderShortcutStudio(
           panel,
           this.platform,
-          {
-            diagnostic: this.copy.diagnostic ?? keyboardCopy("en").diagnostic,
-            feature: this.copy.feature,
-          },
+          { ...keyboardCopy("en"), ...this.copy },
           this.inspect,
         )
-        this.#lookup.refresh()
+        this.#studio.refresh()
       }
     }
     const click = (event: MouseEvent): void => {
@@ -208,7 +207,12 @@ export class SidepanelKeyboardHelp {
       setExpanded(button.ariaExpanded !== "true")
     }
     const keydown = (event: KeyboardEvent): void => {
-      if (localShortcut("help", event.key) === "help.close" && button.ariaExpanded === "true") {
+      if (
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        localShortcut("help", event.key) === "help.close" &&
+        button.ariaExpanded === "true"
+      ) {
         event.preventDefault()
         setExpanded(false)
         button.focus({ preventScroll: true })
@@ -237,8 +241,8 @@ export class SidepanelKeyboardHelp {
   }
 
   reset(): void {
-    this.#lookup?.dispose()
-    this.#lookup = null
+    this.#studio?.dispose()
+    this.#studio = null
     this.#unbind?.()
     this.#elements?.button.remove()
     this.#elements?.panel.remove()

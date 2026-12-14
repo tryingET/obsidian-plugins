@@ -49,7 +49,7 @@ export function renderShortcutLookup(
     const label = controls.appendChild(doc.createElement("label"))
     const input = label.appendChild(doc.createElement("input"))
     input.type = "checkbox"
-    label.appendChild(doc.createElement("span")).textContent = name
+    label.appendChild(doc.createElement("kbd")).textContent = name
     return input
   }
   const labels = modifierLabels(platform)
@@ -63,7 +63,7 @@ export function renderShortcutLookup(
   const external = group.appendChild(doc.createElement("div"))
   external.textContent = text("external")
   external.style.color = "var(--text-muted, inherit)"
-  panel.insertBefore(group, panel.firstChild)
+  panel.appendChild(group)
 
   const refresh = () => {
     const physical = codes.has(key.value)
@@ -86,6 +86,7 @@ export function renderShortcutLookup(
   for (const input of inputs) input.addEventListener("change", refresh)
   return {
     refresh,
+    focus: () => key.focus(),
     dispose() {
       for (const input of inputs) input.removeEventListener("change", refresh)
       group.remove()
