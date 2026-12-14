@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { LayerNode } from "../src/model/tree.js"
 import type { LayerManagerUiActions } from "../src/ui/renderer.js"
+import { keyboardFeatures } from "../src/ui/sidepanel/keyboard/featureRegistry.js"
 import {
   type KeyboardShortcutContext,
   SidepanelKeyboardShortcutController,
@@ -2094,5 +2095,158 @@ describe("sidepanel keyboard shortcut controller", () => {
     expect(event.preventDefault as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1)
     expect(runUiAction).toHaveBeenCalledTimes(1)
     expect(beginInlineRename).toHaveBeenCalledWith("el:A", "Alpha")
+  })
+})
+
+describe("Given tree shortcuts with optional host capabilities", () => {
+  function fixture(withOptionalHandlers = true) {
+    const group = makeGroupNode("G")
+    const child = makeNode("A")
+    const toggleExpanded = vi.fn()
+    const collapseAll = vi.fn()
+    const context: KeyboardShortcutContext = {
+      actions: {
+        toggleExpanded,
+        ...(withOptionalHandlers ? { collapseAll, expandAll: vi.fn() } : {}),
+      } as unknown as LayerManagerUiActions,
+      selection: { elementIds: [], nodes: [], frameResolution: makeFrameResolution(null) },
+      visibleNodes: [group, child],
+      nodeById: new Map([
+        [group.id, group],
+        [child.id, child],
+      ]),
+      parentById: new Map([
+        [group.id, null],
+        [child.id, group.id],
+      ]),
+    }
+    const quickMove = vi.fn(async () => {})
+    const structural = vi.fn(async () => {})
+    const runUiAction = vi.fn((action: () => Promise<unknown>) => {
+      void action()
+    })
+    const focusFilter = vi.fn(() => false)
+    const follow = vi.fn()
+    const setFocus = vi.fn()
+    const applyRowSelectionGesture = vi.fn()
+    const suppress = vi.fn()
+    const controller = new SidepanelKeyboardShortcutController({
+      getKeyboardContext: () => context,
+      resolveKeyboardContext: (value) => value,
+      getFocusedNodeId: () => group.id,
+      setFocusedNodeIdSilently: () => {},
+      setFocusedNode: setFocus,
+      getInlineRenameNodeId: () => null,
+      beginInlineRename: () => {},
+      commitInlineRename: async () => {},
+      setSelectionOverride: () => {},
+      applyRowSelectionGesture,
+      ensureHostViewContext: () => true,
+      moveSelectionToRoot: async () => {},
+      setLastQuickMoveDestinationToRoot: () => {},
+      isTextInputTarget: () => false,
+      isKeyboardSuppressed: () => false,
+      releaseKeyboardCapture: () => {},
+      suppressTransientFocusOut: suppress,
+      notify: () => {},
+      runUiAction,
+      requestRenderFromLatestModel: () => {},
+      ...(withOptionalHandlers
+        ? {
+            focusSelectionInDrawing: async () => {},
+            revealSelectionInTree: vi.fn(),
+            toggleSelectionPreview: vi.fn(),
+            toggleBoardLocator: vi.fn(),
+            runNumberedQuickMoveDestination: quickMove,
+            runAltStructuralMove: structural,
+            focusRowFilterInput: focusFilter,
+            toggleFollowOnCanvas: follow,
+          }
+        : {}),
+    })
+    function press(
+      key: string,
+      options?: Parameters<typeof makeKeyboardEvent>[1] & { repeat?: boolean },
+    ) {
+      const event = makeKeyboardEvent(key, options)
+      Object.assign(event, { repeat: options?.repeat ?? false })
+      controller.handleContentKeydown(event)
+      return event.preventDefault
+    }
+    return {
+      press,
+      runUiAction,
+      quickMove,
+      structural,
+      focusFilter,
+      follow,
+      setFocus,
+      applyRowSelectionGesture,
+      suppress,
+      toggleExpanded,
+      collapseAll,
+    }
+  }
+
+  it("When all handlers exist Then every registered tree binding is claimed exactly once", () => {
+    const h = fixture()
+    h.focusFilter.mockReturnValue(true)
+    // Exercise the real dispatcher but stop at the action boundary, before any layer mutations.
+    h.runUiAction.mockImplementation(() => {})
+    for (const { context, id, bindings } of keyboardFeatures) {
+      if (context !== "tree") continue
+      for (const { key, modifier } of bindings) {
+        const claim = h.press(key, {
+          altKey: modifier === "alt",
+          ctrlKey: modifier === "toggle" || modifier === "toggleShift",
+          shiftKey: modifier === "shift" || modifier === "toggleShift",
+        })
+        expect(claim, `${id} ${modifier}:${key}`).toHaveBeenCalledOnce()
+      }
+    }
+  })
+
+  it("When physical and logical keys disagree Then retain movement and navigation precedence", () => {
+    const h = fixture()
+    h.press("[", { altKey: true, code: "Digit9" })
+    h.press("0", { altKey: true, code: "BracketRight" })
+    h.press("[", { altKey: true, code: "BracketRight" })
+    h.press("´", { altKey: true, code: "BracketRight" })
+    h.press("ArrowDown", { code: "Space" })
+    expect(h.quickMove.mock.calls).toEqual([
+      [9, expect.anything()],
+      [0, expect.anything()],
+    ])
+    expect(h.structural.mock.calls).toEqual([
+      ["out", expect.anything()],
+      ["in", expect.anything()],
+    ])
+    expect(h.setFocus).toHaveBeenCalledWith("A")
+    expect(h.applyRowSelectionGesture).not.toHaveBeenCalled()
+    expect(h.suppress).toHaveBeenCalledTimes(5)
+  })
+
+  it("When a host hook is missing Then leave optional commands alone but retain horizontal fallback", () => {
+    const h = fixture(false)
+    for (const key of ["/", "z", "p", "s"]) expect(h.press(key)).not.toHaveBeenCalled()
+    for (const key of ["[", "0"]) expect(h.press(key, { altKey: true })).not.toHaveBeenCalled()
+    expect(h.press("ArrowLeft", { shiftKey: true })).toHaveBeenCalledOnce()
+    expect(h.toggleExpanded).toHaveBeenCalledWith("group:G")
+    expect(h.suppress).toHaveBeenCalledOnce()
+    const full = fixture()
+    full.press("ArrowLeft", { shiftKey: true })
+    expect(full.collapseAll).toHaveBeenCalledOnce()
+    expect(full.toggleExpanded).not.toHaveBeenCalled()
+  })
+
+  it("When filter focus fails or Follow repeats Then do not claim the event", () => {
+    const h = fixture()
+    expect(h.press("/")).not.toHaveBeenCalled()
+    expect(h.focusFilter).toHaveBeenCalledOnce()
+    expect(h.press("Z", { shiftKey: true, repeat: true })).not.toHaveBeenCalled()
+    expect(h.follow).not.toHaveBeenCalled()
+    expect(h.suppress).not.toHaveBeenCalled()
+    expect(h.press("Z", { shiftKey: true })).toHaveBeenCalledOnce()
+    expect(h.follow).toHaveBeenCalledOnce()
   })
 })

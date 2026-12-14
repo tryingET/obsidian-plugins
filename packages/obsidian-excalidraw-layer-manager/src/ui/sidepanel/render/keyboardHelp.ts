@@ -1,32 +1,103 @@
-const SHORTCUTS = [
-  "Keyboard shortcuts",
-  "↑/↓ focus rows",
-  "Shift+↑/↓ extend row selection",
-  "Home/End bounds",
-  "PgUp/PgDn page",
-  "Shift+PgUp/PgDn extend page",
-  "Space select/deselect row",
-  "Ctrl+Space toggle row",
-  "Shift+Space add range to selection",
-  "←/→ collapse/expand",
-  "Shift+←/→ collapse/expand all",
-  "V show/hide",
-  "L lock/unlock",
-  "Z focus selection in drawing (fits zoom)",
-  "Shift+Z toggle follow on canvas (keeps zoom)",
-  "S reveal selection in tree",
-  "P / Shift+P toggle preview / board locator",
-  "/ search rows",
-  "Enter rename",
-  "Del delete",
-  "Alt+↑/↓ nudge order",
-  "Alt+[ / ] out/in group",
-  "Alt+0 root",
-  "Alt+1..9 pick group",
-  "F/B reorder",
-  "Shift+F/B front/back",
-  "G/U structural",
-].join("\n")
+import {
+  type FeatureCopy,
+  type FeatureId,
+  type KeyboardFeature,
+  keyboardFeatures,
+  localShortcut,
+  type ShortcutBinding,
+} from "../keyboard/featureRegistry.js"
+
+export interface KeyboardHelpCopy {
+  readonly title: string
+  readonly feature: (feature: KeyboardFeature) => FeatureCopy
+  readonly pairs?: Partial<Record<FeatureId, { next: FeatureId; help: string }>>
+}
+
+const english: KeyboardHelpCopy = {
+  title: "Keyboard shortcuts",
+  feature: (feature) => feature.english,
+  pairs: {
+    "focus.previous": { next: "focus.next", help: "focus rows" },
+    "select.previous": { next: "select.next", help: "extend row selection" },
+    "focus.pageUp": { next: "focus.pageDown", help: "page" },
+    "select.pageUp": { next: "select.pageDown", help: "extend page" },
+    "tree.collapseAll": { next: "tree.expandAll", help: "collapse/expand all" },
+    "order.front": { next: "order.back", help: "front/back" },
+  },
+}
+
+const arrows: Readonly<Record<string, string>> = {
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+}
+
+function keyLabel(key: string): string {
+  return arrows[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+}
+
+function bindingLabels({ key, modifier }: ShortcutBinding): string[] {
+  const label = keyLabel(key)
+  switch (modifier) {
+    case "alt":
+      return [`Alt+${label}`]
+    case "shift":
+      return [`Shift+${label}`]
+    case "toggle":
+      return [`Ctrl+${label}`, `Meta+${label}`]
+    case "toggleShift":
+      return [`Ctrl+Shift+${label}`, `Meta+Shift+${label}`]
+    default:
+      return [label]
+  }
+}
+
+function shortcutLine(feature: KeyboardFeature, copy: FeatureCopy): string {
+  const primary: string[] = []
+  const aliases: string[] = []
+  for (const binding of feature.bindings) {
+    const labels = bindingLabels(binding)
+    if (
+      !primary.length ||
+      (binding.modifier === "plain" && feature.bindings[0]?.modifier === "plain")
+    ) {
+      primary.push(...labels.slice(0, 1))
+      aliases.push(...labels.slice(1))
+    } else aliases.push(...labels)
+  }
+  const suffix = aliases.length ? ` (${aliases.join(" / ")})` : ""
+  return `${primary.join(" / ")} ${copy.help}${suffix}`
+}
+
+function shortcutLines(copy: KeyboardHelpCopy): string[] {
+  const lines: string[] = [copy.title]
+  for (let index = 0; index < keyboardFeatures.length; index++) {
+    const feature = keyboardFeatures[index]
+    if (!feature) continue
+    const pair = copy.pairs?.[feature.id]
+    const next = keyboardFeatures[index + 1]
+    const first = feature.bindings[0]
+    const second = next?.bindings[0]
+    // Compact only compatible neighbors; never hide a remapped key or an alias.
+    if (
+      pair &&
+      next?.id === pair.next &&
+      first &&
+      second &&
+      feature.bindings.length === 1 &&
+      next.bindings.length === 1 &&
+      first.modifier === second.modifier &&
+      (first.modifier === "plain" || first.modifier === "shift")
+    ) {
+      lines.push(`${bindingLabels(first)[0]}/${keyLabel(second.key)} ${pair.help}`)
+      index++
+      continue
+    }
+    lines.push(shortcutLine(feature, copy.feature(feature)))
+  }
+  return lines
+}
 
 /** Owns transient help DOM; survives same-view refresh but never a mount/context reset. */
 export class SidepanelKeyboardHelp {
@@ -34,7 +105,10 @@ export class SidepanelKeyboardHelp {
   #restoreTarget: HTMLElement | null = null
   #unbind: (() => void) | null = null
 
-  constructor(private readonly id: string) {}
+  constructor(
+    private readonly id: string,
+    private readonly copy: KeyboardHelpCopy = english,
+  ) {}
 
   hasFocus(): boolean {
     return (
@@ -83,8 +157,8 @@ export class SidepanelKeyboardHelp {
     button.type = "button"
     button.id = `${this.id}-button`
     button.setAttribute?.("class", "lmx-help-btn")
-    button.title = "Keyboard shortcuts"
-    button.ariaLabel = "Keyboard shortcuts"
+    button.title = this.copy.title
+    button.ariaLabel = this.copy.title
     button.ariaExpanded = "false"
     button.setAttribute("aria-controls", `${this.id}-panel`)
     Object.assign(button.style, {
@@ -109,9 +183,9 @@ export class SidepanelKeyboardHelp {
     const panel = ownerDocument.createElement("div")
     panel.id = `${this.id}-panel`
     panel.role = "region"
-    panel.ariaLabel = "Keyboard shortcuts"
+    panel.ariaLabel = this.copy.title
     panel.tabIndex = 0
-    panel.textContent = SHORTCUTS
+    panel.textContent = shortcutLines(this.copy).join("\n")
     Object.assign(panel.style, {
       display: "none",
       flexBasis: "100%",
@@ -137,7 +211,7 @@ export class SidepanelKeyboardHelp {
       setExpanded(button.ariaExpanded !== "true")
     }
     const keydown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && button.ariaExpanded === "true") {
+      if (localShortcut("help", event.key) === "help.close" && button.ariaExpanded === "true") {
         event.preventDefault()
         setExpanded(false)
         button.focus({ preventScroll: true })

@@ -24,6 +24,12 @@ import {
 } from "./sidepanel/dragdrop/dragDropController.js"
 import { SidepanelFocusOwnershipCoordinator } from "./sidepanel/focus/focusOwnershipCoordinator.js"
 import {
+  isNavigationKey,
+  isSpaceShortcutEvent,
+  localShortcut,
+  treeShortcuts,
+} from "./sidepanel/keyboard/featureRegistry.js"
+import {
   type KeyboardShortcutContext,
   type RowSelectionGesture,
   SidepanelKeyboardShortcutController,
@@ -580,14 +586,6 @@ const styleStatusLiveRegion = (region: HTMLElement): void => {
   region.style.border = "0"
 }
 
-const isSpaceLikeKey = (key: string): boolean => {
-  return key === " " || key === "Space" || key === "Spacebar"
-}
-
-const isSpaceShortcutEvent = (event: KeyboardEvent): boolean => {
-  return event.code === "Space" || isSpaceLikeKey(event.key)
-}
-
 const isDocumentReroutableModifierSpaceShortcut = (event: KeyboardEvent): boolean => {
   return (event.ctrlKey || event.metaKey) && !event.altKey && isSpaceShortcutEvent(event)
 }
@@ -600,48 +598,20 @@ const shouldClaimDocumentSpaceLikeEvent = (event: KeyboardEvent): boolean => {
   return (!event.ctrlKey && !event.metaKey) || isDocumentReroutableModifierSpaceShortcut(event)
 }
 
-const resolveDocumentAltMoveDigit = (event: KeyboardEvent): number | null => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return null
-  }
-
-  if (typeof event.code === "string") {
-    const match = /^Digit([0-9])$/.exec(event.code)
-    if (match) {
-      return Number(match[1])
-    }
-  }
-
-  return /^[0-9]$/.test(event.key) ? Number(event.key) : null
-}
-
-const resolveDocumentAltStructuralMoveDirection = (event: KeyboardEvent): "in" | "out" | null => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return null
-  }
-
-  if (event.code === "BracketLeft" || event.key === "[") {
-    return "out"
-  }
-
-  if (event.code === "BracketRight" || event.key === "]") {
-    return "in"
-  }
-
-  return null
-}
-
 const isDocumentReroutableAltMovementShortcut = (event: KeyboardEvent): boolean => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return false
+  if (!event.altKey) return false
+  // Do not automatically grant document continuation to new tree shortcuts.
+  switch (treeShortcuts(event)[0]?.feature.id) {
+    case "order.forward":
+    case "order.backward":
+    case "move.root":
+    case "move.destination":
+    case "move.in":
+    case "move.out":
+      return true
+    default:
+      return false
   }
-
-  return (
-    event.key === "ArrowDown" ||
-    event.key === "ArrowUp" ||
-    resolveDocumentAltStructuralMoveDirection(event) !== null ||
-    resolveDocumentAltMoveDigit(event) !== null
-  )
 }
 
 const isDocumentRoutingContinuationKey = (event: KeyboardEvent): boolean => {
@@ -656,22 +626,12 @@ const isDocumentRoutingContinuationKey = (event: KeyboardEvent): boolean => {
     return false
   }
 
-  switch (event.key) {
-    case "ArrowDown":
-    case "ArrowUp":
-    case "ArrowLeft":
-    case "ArrowRight":
-    case "Home":
-    case "End":
-    case "PageDown":
-    case "PageUp":
-    case "Enter":
-    case "Delete":
-    case "Backspace":
-      return true
-    default:
-      return false
-  }
+  return (
+    isNavigationKey(event.key) ||
+    event.key === "Enter" ||
+    event.key === "Delete" ||
+    event.key === "Backspace"
+  )
 }
 
 const claimHandledKeyboardEvent = (event: KeyboardEvent): void => {
@@ -3201,7 +3161,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           return
         }
 
-        if (event.key === "Escape") {
+        if (localShortcut("filter", event.key) === "filter.clear") {
           event.preventDefault()
           event.stopPropagation()
           this.clearRowFilterAndFocusRows()

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { keyboardFeatures } from "../src/ui/sidepanel/keyboard/featureRegistry.js"
 import { SidepanelKeyboardHelp } from "../src/ui/sidepanel/render/keyboardHelp.js"
 import { FakeDocument, type FakeDomElement, FakeDomEvent } from "./sidepanelTestHarness.js"
 
@@ -29,6 +30,34 @@ describe("Given an on-demand native help disclosure", () => {
     button.click()
     expect(button.ariaExpanded).toBe("true")
     expect(panel.style["display"]).toBe("block")
+  })
+  it("When opened Then include the controller's selection and deletion aliases", () => {
+    const { button, panel } = fixture()
+    button.click()
+    expect(panel.textContent).toContain("Space / N / M select/deselect row")
+    expect(panel.textContent).toContain("Ctrl+Space toggle row")
+    expect(panel.textContent).toContain("Meta+M")
+    expect(panel.textContent).toContain("Delete / Backspace delete")
+  })
+  it("When localized by feature ID Then render every binding group with the supplied copy", () => {
+    const doc = new FakeDocument()
+    const help = new SidepanelKeyboardHelp("localized", {
+      title: "Tastenkürzel",
+      feature: ({ id }) => ({ help: `Text:${id}!`, ariaLabel: `Name:${id}` }),
+    })
+    const { button, panel } = help.render(
+      doc as unknown as Document,
+      () => doc.createElement("span") as unknown as HTMLElement,
+    )
+    expect(button.title).toBe("Tastenkürzel")
+    expect(button.ariaLabel).toBe(button.title)
+    expect(panel.ariaLabel).toBe(button.title)
+    const lines = panel.textContent?.split("\n") ?? []
+    expect(lines).toHaveLength(keyboardFeatures.length + 1)
+    for (const { id } of keyboardFeatures) {
+      expect(lines.filter((line) => line.includes(`Text:${id}!`))).toHaveLength(1)
+    }
+    expect(panel.textContent).toContain("Delete / Backspace Text:layer.delete!")
   })
   it.each(["Enter", " ", "ArrowDown", "PageDown", "Delete", "g", "Tab"])(
     "When %s is pressed in help Then isolate layer commands without cancelling native defaults",
