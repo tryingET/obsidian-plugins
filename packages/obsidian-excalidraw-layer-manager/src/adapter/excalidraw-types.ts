@@ -14,6 +14,15 @@ export interface RawExcalidrawElement {
 
 export interface ExcalidrawApiLike {
   updateScene?: (scene: { elements: RawExcalidrawElement[] }) => void
+  zoomToFit?: (
+    elements?: readonly RawExcalidrawElement[],
+    maxZoom?: number,
+    margin?: number,
+  ) => void
+  scrollToContent?: (
+    target?: RawExcalidrawElement | readonly RawExcalidrawElement[],
+    opts?: { fitToContent?: boolean; fitToViewport?: boolean; animate?: boolean },
+  ) => void
   onChange?: (
     callback: (
       elements: readonly RawExcalidrawElement[],
@@ -93,6 +102,11 @@ export interface EaLike {
   getElement?: (id: string) => RawExcalidrawElement | undefined
   addElementsToView?: (replaceAll: boolean, save: boolean) => Promise<void> | void
   selectElementsInView?: (ids: string[]) => void
+  viewZoomToElements?: (
+    selectElements: boolean,
+    elements: RawExcalidrawElement[],
+    margin?: number,
+  ) => void
 
   sidepanelTab?: ExcalidrawSidepanelTabLike | null
   createSidepanelTab?: (

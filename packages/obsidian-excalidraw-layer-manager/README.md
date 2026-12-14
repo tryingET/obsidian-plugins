@@ -13,7 +13,13 @@ This package builds **`LayerManager.md`, an Excalidraw script**, not an independ
 
 ## Status
 
-The published implementation includes the September 2026 host-lifecycle, naming, same-leaf recovery, and settings-receiver corrections. **It is not an unconditional release-ready build.** A larger local candidate was not published; its focused tests reproduce additional failures on the published source. The [dependency upgrade](docs/project/2026-09-08-dependency-upgrade.md) records separate toolchain verification; it does not resolve those host bugs. See the [current state](docs/project/current-vs-target.md) and [consolidated closeout](docs/project/2026-09-07-layer-manager-closeout.md) for revision-specific evidence, not an inferred promise that every race is solved.
+The current implementation builds on the shipped September 2026 upstream release (`zsviczian/obsidian-excalidraw-plugin#2925`) and includes the integrated lifecycle, inline-rename preservation, performance, Focus-in-drawing, and keyboard accessibility updates:
+
+- **Lifecycle and naming reliability:** synchronous startup close cleanup, cross-bundle rerun safety, same-leaf Excalidraw→Markdown→Excalidraw recovery, pending-mutation authority checks, native staging isolation, and inline-rename draft/caret preservation across refreshes.
+- **Large-drawing responsiveness:** incremental selection patching, focus-only navigation reuse, O(N) tree/reconciler paths, in-place row reconciliation across mutations and filtering, and trimmed inline-rename commit renders.
+- **Canvas focus and keyboard accessibility:** toolbar and `Z` **Focus in drawing** action (`ea.viewZoomToElements(false, ...)` without mutating scene or selection), focused-button key isolation, row buttons excluded from the `Tab` trap (`tabIndex = -1`) paired with `V`/`L`/`Z`/`/`/`Shift+←/→` shortcuts, IME composition guards, `role="status"` live announcements, and projected `aria-posinset`/`aria-setsize`.
+
+See [current state](docs/project/current-vs-target.md) for current coverage and explicitly deferred follow-ups. Historical September 2026 records such as the [consolidated closeout](docs/project/2026-09-07-layer-manager-closeout.md) and [dependency upgrade](docs/project/2026-09-08-dependency-upgrade.md) are retained for audit history.
 
 ## Run it in a disposable vault
 
@@ -35,7 +41,7 @@ Open `apps/lab-vault` as a vault, enable Excalidraw, configure its script folder
 
 ## Work with the panel
 
-The panel supports row and range selection, inline rename, visibility, locking, deletion, grouping, relative ordering, drag/drop, filtering, and quick move with remembered destinations. The header `?` opens keyboard help by click, Enter, or Space. Tab enters its scrolling content; Escape closes it and returns focus to the help button. Help stays open at its reading position during ordinary refreshes without moving focus from elsewhere. A new view context or remount resets it; adoption of the existing panel into another window preserves it. Filtering changes what is visible; it does not silently narrow structural command targets.
+The panel supports row and range selection, inline rename, visibility, locking, deletion, grouping, relative ordering, drag/drop, filtering, quick move with remembered destinations, and **Focus in drawing** (`Z` or crosshair toolbar button) to zoom the canvas to the currently selected elements or groups without mutating scene history. The header `?` opens keyboard help by click, Enter, or Space. Tab enters its scrolling content; Escape closes it and returns focus to the help button. Help stays open at its reading position during ordinary refreshes without moving focus from elsewhere. A new view context or remount resets it; adoption of the existing panel into another window preserves it. Filtering changes what is visible; it does not silently narrow structural command targets.
 
 Normal user close stops the owning runtime. Explicitly running the script again starts a replacement. Losing the associated drawing keeps the panel available in an inactive or unbound state. Ordinary labels are stored in `customData.lmx.label`; frames use native `name`.
 

@@ -111,6 +111,28 @@ const EXCALIDRAW_LIKE_ICON_DEFINITIONS: Readonly<Record<string, ExcalidrawLikeIc
       },
     ],
   },
+  crosshair: {
+    paths: [
+      {
+        d: "M12 12m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0",
+      },
+      {
+        d: "M12 2l0 4",
+      },
+      {
+        d: "M12 18l0 4",
+      },
+      {
+        d: "M2 12l4 0",
+      },
+      {
+        d: "M18 12l4 0",
+      },
+      {
+        d: "M12 12l0 .01",
+      },
+    ],
+  },
   "zindex-send-backward": {
     paths: [
       {

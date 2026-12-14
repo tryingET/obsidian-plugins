@@ -23,10 +23,27 @@ export interface ReorderRelativeToNodeIdsInput {
   readonly notifyOnFailure?: boolean
 }
 
+export type FocusElementsInDrawingOutcome =
+  | {
+      readonly ok: true
+      readonly focusedCount: number
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | "emptySelection"
+        | "hostUnavailable"
+        | "elementsNotFound"
+        | "capabilityMissing"
+    }
+
 export interface LayerManagerUiActions {
   readonly beginInteraction: () => void
   readonly endInteraction: () => void
   readonly toggleExpanded: (nodeId: string) => void
+  readonly expandAll?: () => void
+  readonly collapseAll?: () => void
+  readonly focusElementsInDrawing?: (elementIds: readonly string[]) => FocusElementsInDrawingOutcome
   readonly toggleVisibilityNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
   readonly toggleLockNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
   readonly renameNode: (nodeId: string, nextName: string) => Promise<ExecuteIntentOutcome>

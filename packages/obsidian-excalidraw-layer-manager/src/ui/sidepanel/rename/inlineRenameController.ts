@@ -540,15 +540,10 @@ export class SidepanelInlineRenameController {
       return
     }
 
-    this.#host.requestRenderFromLatestModel()
     this.#host.suppressNextContentFocusOut()
     this.#host.setShouldAutofocusContentRoot(true)
+    this.#host.requestRenderFromLatestModel()
     this.#host.focusContentRoot()
-    Promise.resolve().then(() => {
-      if (!this.state) {
-        this.#host.requestRenderFromLatestModel()
-      }
-    })
 
     this.#host.debugInteraction?.("inline rename commit finished", {
       nodeId: resolution.nodeId,

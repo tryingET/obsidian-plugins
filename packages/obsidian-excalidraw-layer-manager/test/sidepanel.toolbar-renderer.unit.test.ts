@@ -136,6 +136,7 @@ describe("sidepanel toolbar renderer", () => {
     const onGroupSelected = vi.fn(async () => {})
     const onReorderSelected = vi.fn(async (_mode: string) => {})
     const onUngroupLikeSelection = vi.fn(async () => {})
+    const onFocusSelectionInDrawing = vi.fn(async () => {})
     const onTogglePersistLastMoveAcrossRestarts = vi.fn<
       (nextPreference: boolean) => Promise<boolean>
     >(async () => true)
@@ -174,6 +175,8 @@ describe("sidepanel toolbar renderer", () => {
       onGroupSelected,
       onReorderSelected,
       onUngroupLikeSelection,
+      onFocusSelectionInDrawing,
+      canFocusInDrawing: true,
       onTogglePersistLastMoveAcrossRestarts,
       onNotify,
       onPersistTab,
@@ -187,6 +190,7 @@ describe("sidepanel toolbar renderer", () => {
     const bringForwardButton = findButtonByTitle(renderedContainer, "Bring forward")
     const bringToFrontButton = findButtonByTitle(renderedContainer, "Bring to front")
     const moveOutOfGroupButton = findButtonByText(renderedContainer, "Move out of group")
+    const focusInDrawingButton = findButtonByTitle(renderedContainer, "Focus in drawing")
 
     expect((renderedContainer.children[0] as FakeDomElement | undefined)?.style["padding"]).toBe(
       "4px 6px",
@@ -209,6 +213,7 @@ describe("sidepanel toolbar renderer", () => {
     bringForwardButton?.click()
     bringToFrontButton?.click()
     moveOutOfGroupButton?.click()
+    focusInDrawingButton?.click()
 
     await flushAsync()
 
@@ -222,6 +227,7 @@ describe("sidepanel toolbar renderer", () => {
     expect(bringForwardButton?.disabled).toBe(false)
     expect(bringToFrontButton?.disabled).toBe(false)
     expect(moveOutOfGroupButton?.disabled).toBe(false)
+    expect(focusInDrawingButton?.disabled).toBe(false)
     expect(findButtonByText(renderedContainer, "Reparent selected")).toBeUndefined()
     expect(onGroupSelected).toHaveBeenCalledTimes(1)
     expect(onReorderSelected).toHaveBeenNthCalledWith(1, "back")
@@ -229,6 +235,7 @@ describe("sidepanel toolbar renderer", () => {
     expect(onReorderSelected).toHaveBeenNthCalledWith(3, "forward")
     expect(onReorderSelected).toHaveBeenNthCalledWith(4, "front")
     expect(onUngroupLikeSelection).toHaveBeenCalledTimes(1)
+    expect(onFocusSelectionInDrawing).toHaveBeenCalledTimes(1)
   })
 
   it("keeps layer-operation controls disabled when no selection exists", () => {
@@ -273,6 +280,7 @@ describe("sidepanel toolbar renderer", () => {
     const bringForwardButton = findButtonByTitle(renderedContainer, "Bring forward")
     const bringToFrontButton = findButtonByTitle(renderedContainer, "Bring to front")
     const moveOutOfGroupButton = findButtonByText(renderedContainer, "Move out of group")
+    const focusInDrawingButton = findButtonByTitle(renderedContainer, "Focus in drawing")
 
     expect(findButtonByText(renderedContainer, "Persist tab")).toBeUndefined()
     expect(findButtonByText(renderedContainer, "Close tab")).toBeUndefined()
@@ -284,6 +292,7 @@ describe("sidepanel toolbar renderer", () => {
     expect(bringForwardButton?.disabled).toBe(true)
     expect(bringToFrontButton?.disabled).toBe(true)
     expect(moveOutOfGroupButton?.disabled).toBe(true)
+    expect(focusInDrawingButton?.disabled).toBe(true)
   })
 
   it("keeps board-scale controls available without hover tooltips", () => {

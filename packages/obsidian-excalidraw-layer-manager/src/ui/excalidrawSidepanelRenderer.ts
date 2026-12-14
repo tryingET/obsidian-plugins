@@ -1,9 +1,14 @@
-import type { ObsidianAppLike, SidepanelLeafLike } from "../adapter/excalidraw-types.js"
+import type {
+  ObsidianAppLike,
+  RawExcalidrawElement,
+  SidepanelLeafLike,
+} from "../adapter/excalidraw-types.js"
 import { type LayerNode, resolveFrameRowElementId } from "../model/tree.js"
 import type { SidepanelLifecycleCallbacks } from "../runtime/sidepanelLifecycleBinding.js"
 import { didInteractionApply } from "./interactionOutcome.js"
 import {
   ConsoleRenderer,
+  type FocusElementsInDrawingOutcome,
   type LayerManagerRenderer,
   type LayerManagerUiActions,
   type RenderViewModel,
@@ -72,6 +77,7 @@ import {
   reconcileRowTreeDom,
 } from "./sidepanel/render/rowReconciler.js"
 import {
+  paintRowSiblingPosition,
   renderSidepanelRow,
   type SidepanelInlineRenameRenderState,
   type SidepanelRowDropHintKind,
@@ -127,6 +133,7 @@ interface ObsidianLike {
 interface ReconciledRowMeta {
   readonly branchContext: DragDropBranchContext
   readonly siblingIndex: number
+  readonly siblingCount: number
   readonly nodeFrameId: string | null
   readonly nodeDropTarget: NodeDropTarget
   readonly activeDropHint: DragDropHint | null
@@ -139,6 +146,7 @@ interface RenderedRowPreviewState {
   node: LayerNode
   branchContext: DragDropBranchContext
   siblingIndex: number
+  siblingCount: number
   selected: boolean
   focused: boolean
   filterMatchKind: SidepanelFilterMatchKind
@@ -186,11 +194,17 @@ export interface ExcalidrawSidepanelHost extends SidepanelMountHostLike {
   ) => SidepanelTabLike | Promise<SidepanelTabLike | null> | undefined
   persistSidepanelTab?: () => SidepanelTabLike | null
   getSidepanelLeaf?: () => SidepanelLeafLike | null
+  getViewElements?: () => readonly RawExcalidrawElement[]
   getViewSelectedElements?: () => readonly SelectedElementLike[]
   setView?: (view?: unknown, reveal?: boolean) => unknown
   targetView?: unknown | null
   app?: ObsidianAppLike
   selectElementsInView?: (ids: string[]) => void
+  viewZoomToElements?: (
+    selectElements: boolean,
+    elements: RawExcalidrawElement[],
+    margin?: number,
+  ) => void
   getExcalidrawAPI?: () => unknown
   getScriptSettings?: () => ScriptSettingsLike
   setScriptSettings?: (settings: ScriptSettingsLike) => Promise<void> | void
@@ -504,6 +518,50 @@ const isTextInputTarget = (target: EventTarget | null): boolean => {
   return tagName === "input" || tagName === "textarea" || tagName === "select"
 }
 
+const isInteractiveControlTarget = (target: EventTarget | null): boolean => {
+  let current: unknown = target
+  for (let depth = 0; depth < 8 && current && typeof current === "object"; depth += 1) {
+    const candidate = current as {
+      readonly tagName?: unknown
+      readonly role?: unknown
+      readonly getAttribute?: (name: string) => string | null
+      readonly parentElement?: unknown
+    }
+    const rawTagName = candidate.tagName
+    if (typeof rawTagName === "string") {
+      const tagName = rawTagName.toLowerCase()
+      if (tagName === "button" || tagName === "a" || tagName === "summary") {
+        return true
+      }
+    }
+    const rawRole =
+      typeof candidate.role === "string" && candidate.role.length > 0
+        ? candidate.role
+        : candidate.getAttribute?.("role")
+    if (typeof rawRole === "string") {
+      const role = rawRole.toLowerCase()
+      if (role === "button" || role === "link" || role === "menuitem" || role === "option") {
+        return true
+      }
+    }
+    current = candidate.parentElement ?? null
+  }
+  return false
+}
+
+const styleStatusLiveRegion = (region: HTMLElement): void => {
+  region.style.position = "absolute"
+  region.style.width = "1px"
+  region.style.height = "1px"
+  region.style.padding = "0"
+  region.style.margin = "-1px"
+  region.style.overflow = "hidden"
+  region.style.clip = "rect(0 0 0 0)"
+  region.style.clipPath = "inset(50%)"
+  region.style.whiteSpace = "nowrap"
+  region.style.border = "0"
+}
+
 const isSpaceLikeKey = (key: string): boolean => {
   return key === " " || key === "Space" || key === "Spacebar"
 }
@@ -631,6 +689,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   #contentRoot: HTMLElement | null = null
   #rowTreeRoot: HTMLDivElement | null = null
   #statusHeader: HTMLDivElement | null = null
+  #statusLiveRegion: HTMLDivElement | null = null
+  #lastFilterStatusAnnouncement: string | null = null
   #filterSection: HTMLDivElement | null = null
   #filterControlsRow: HTMLDivElement | null = null
   #filterInput: HTMLInputElement | null = null
@@ -678,6 +738,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
 
   readonly #contentKeydownHandler = (event: KeyboardEvent): void => {
     if (this.#keyboardHelp.ownsTarget(event.target)) return
+    if (isInteractiveControlTarget(event.target)) {
+      this.#lastHandledContentKeydownEvent = event
+      return
+    }
     traceKeyboardEventIfRelevant("renderer:content-keydown", event, {
       keyboardRoutingActive: this.#focusOwnership.isKeyboardRoutingActive(),
       keyboardCaptureActive: this.#focusOwnership.isKeyboardCaptureActive(),
@@ -723,7 +787,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return
     }
 
-    if (isTextInputTarget(eventTarget) || !isDocumentRoutingContinuationKey(event)) {
+    if (
+      isTextInputTarget(eventTarget) ||
+      isInteractiveControlTarget(eventTarget) ||
+      !isDocumentRoutingContinuationKey(event)
+    ) {
       this.#focusOwnership.confirmOutsideFocusOut()
       return
     }
@@ -752,7 +820,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return
     }
 
-    if (isTextInputTarget(event.target) || !shouldClaimDocumentSpaceLikeEvent(event)) {
+    if (
+      isTextInputTarget(event.target) ||
+      isInteractiveControlTarget(event.target) ||
+      !shouldClaimDocumentSpaceLikeEvent(event)
+    ) {
       return
     }
 
@@ -773,7 +845,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       return
     }
 
-    if (isTextInputTarget(event.target) || !shouldClaimDocumentSpaceLikeEvent(event)) {
+    if (
+      isTextInputTarget(event.target) ||
+      isInteractiveControlTarget(event.target) ||
+      !shouldClaimDocumentSpaceLikeEvent(event)
+    ) {
       return
     }
 
@@ -1014,7 +1090,12 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       runNumberedQuickMoveDestination: (index, context) =>
         this.runNumberedQuickMoveDestination(index, context),
       runAltStructuralMove: (direction, context) => this.runAltStructuralMove(direction, context),
+      focusSelectionInDrawing: async (context) => {
+        await this.focusSelectionInDrawing(context.actions, context.selection)
+      },
+      focusRowFilterInput: () => this.focusRowFilterInput(),
       isTextInputTarget,
+      isInteractiveControlTarget,
       isKeyboardSuppressed: () => this.isKeyboardSuppressed(),
       releaseKeyboardCapture: () => {
         this.#focusOwnership.releaseKeyboardCapture()
@@ -1171,6 +1252,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         tree: this.#rowTreeRoot,
         mounted: this.#renderedRowPreviewStateByNodeId,
         toolbar: this.#mountedToolbar,
+        canFocusInDrawing: this.canFocusSelectionInDrawing(model.actions),
         quickMove: this.#mountedQuickMove,
         lastQuickMoveDestination: this.#quickMovePersistenceService.lastQuickMoveDestination,
         recentQuickMoveDestinations: this.#quickMovePersistenceService.recentQuickMoveDestinations,
@@ -1206,12 +1288,13 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         liveRenderRoot.ownerDocument,
         model.sceneVersion,
       )
+      this.ensureStatusLiveRegion(liveRenderRoot.contentRoot, liveRenderRoot.ownerDocument)
       this.renderRowFilterControls(
         liveRenderRoot.contentRoot,
         liveRenderRoot.ownerDocument,
         liveRenderState.rowFilter,
       )
-      this.reconcileLiveToolbar(liveRenderState)
+      this.reconcileLiveToolbar(liveRenderState, model.actions)
       this.reconcileLiveQuickMove(
         liveRenderRoot.contentRoot,
         liveRenderRoot.ownerDocument,
@@ -1260,7 +1343,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         !this.#mountedToolbar.groupButton ||
         this.#mountedToolbar.groupButton.parentElement !== this.#mountedToolbar.container ||
         !this.#mountedToolbar.moveOutOfGroupButton ||
-        this.#mountedToolbar.moveOutOfGroupButton.parentElement !== this.#mountedToolbar.container
+        this.#mountedToolbar.moveOutOfGroupButton.parentElement !==
+          this.#mountedToolbar.container ||
+        (this.#mountedToolbar.focusInDrawingButton &&
+          this.#mountedToolbar.focusInDrawingButton.parentElement !==
+            this.#mountedToolbar.container)
       ) {
         return false
       }
@@ -1304,7 +1391,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     return true
   }
 
-  private reconcileLiveToolbar(liveRenderState: SidepanelLiveRenderState): void {
+  private reconcileLiveToolbar(
+    liveRenderState: SidepanelLiveRenderState,
+    actions: LayerManagerUiActions | undefined,
+  ): void {
     const toolbar = this.#mountedToolbar
     if (!toolbar || !toolbar.hasActions) {
       return
@@ -1319,6 +1409,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     }
     if (toolbar.moveOutOfGroupButton) {
       toolbar.moveOutOfGroupButton.disabled = selectedCount === 0 || !!ungroupIssue
+    }
+    if (toolbar.focusInDrawingButton) {
+      toolbar.focusInDrawingButton.disabled =
+        selectedCount === 0 || !this.canFocusSelectionInDrawing(actions)
     }
   }
 
@@ -1403,9 +1497,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   }
 
   private clearLiveRows(contentRoot: HTMLElement): void {
-    // Keep native button activation alive across a refresh between Space down/up.
+    // Keep native button activation and the ARIA live region alive across refreshes.
     for (const child of Array.from(contentRoot.children)) {
-      if (child !== this.#statusHeader) child.remove()
+      if (child !== this.#statusHeader && child !== this.#statusLiveRegion) child.remove()
     }
     this.#filterSection = null
     this.#filterControlsRow = null
@@ -1577,6 +1671,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     const { contentRoot, ownerDocument } = liveRenderRoot
 
     this.renderLiveStatusHeader(contentRoot, ownerDocument, this.#latestModel?.sceneVersion ?? 0)
+    this.ensureStatusLiveRegion(contentRoot, ownerDocument)
     this.renderRowFilterControls(contentRoot, ownerDocument, liveRenderState.rowFilter)
 
     const toolbar = this.renderLiveToolbar(contentRoot, ownerDocument, actions, liveRenderState)
@@ -1619,6 +1714,152 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     container.appendChild(header)
   }
 
+  private ensureStatusLiveRegion(container: HTMLElement, ownerDocument: Document): void {
+    if (this.#statusLiveRegion?.parentElement === container) {
+      return
+    }
+    const liveRegion = ownerDocument.createElement("div")
+    liveRegion.role = "status"
+    liveRegion.setAttribute?.("aria-live", "polite")
+    liveRegion.setAttribute?.("aria-atomic", "true")
+    styleStatusLiveRegion(liveRegion)
+    container.appendChild(liveRegion)
+    this.#statusLiveRegion = liveRegion
+  }
+
+  private announceStatus(message: string): void {
+    if (!this.#statusLiveRegion) {
+      return
+    }
+    this.#statusLiveRegion.textContent = message
+  }
+
+  private hasHostZoomCapability(): boolean {
+    if (typeof this.#host.viewZoomToElements === "function") {
+      return true
+    }
+    const api = this.#host.getExcalidrawAPI?.() as
+      | { readonly zoomToFit?: unknown; readonly scrollToContent?: unknown }
+      | undefined
+    return typeof api?.zoomToFit === "function" || typeof api?.scrollToContent === "function"
+  }
+
+  private canFocusSelectionInDrawing(actions: LayerManagerUiActions | undefined): boolean {
+    if (!actions || this.#lastRenderedSceneBinding?.state !== "live") {
+      return false
+    }
+    if (this.hasHostZoomCapability()) {
+      return true
+    }
+    return (
+      typeof actions.focusElementsInDrawing === "function" &&
+      this.#host.targetView === undefined &&
+      this.#host.getExcalidrawAPI === undefined
+    )
+  }
+
+  private focusElementsViaHostFallback(
+    elementIds: readonly string[],
+  ): FocusElementsInDrawingOutcome {
+    if (elementIds.length === 0) {
+      return { ok: false, reason: "emptySelection" }
+    }
+    if (this.#lastRenderedSceneBinding?.state !== "live") {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+    if (!ensureHostViewContextState(this.#host).ok) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+    const idSet = new Set(elementIds)
+    const viewElements = this.#host.getViewElements?.() ?? []
+    const matched = viewElements.filter(
+      (element) => !!element && !element.isDeleted && idSet.has(element.id),
+    )
+    if (matched.length === 0) {
+      return { ok: false, reason: "elementsNotFound" }
+    }
+    if (typeof this.#host.viewZoomToElements === "function") {
+      this.#host.viewZoomToElements(false, matched)
+      return { ok: true, focusedCount: matched.length }
+    }
+    const api = this.#host.getExcalidrawAPI?.() as
+      | {
+          readonly zoomToFit?: (
+            elements?: readonly RawExcalidrawElement[],
+            maxZoom?: number,
+            margin?: number,
+          ) => void
+          readonly scrollToContent?: (
+            target?: RawExcalidrawElement | readonly RawExcalidrawElement[],
+            opts?: { fitToContent?: boolean; fitToViewport?: boolean; animate?: boolean },
+          ) => void
+        }
+      | undefined
+    if (typeof api?.zoomToFit === "function") {
+      api.zoomToFit(matched, undefined, 0.05)
+      return { ok: true, focusedCount: matched.length }
+    }
+    if (typeof api?.scrollToContent === "function") {
+      api.scrollToContent(matched, { fitToViewport: true, animate: true })
+      return { ok: true, focusedCount: matched.length }
+    }
+    return { ok: false, reason: "capabilityMissing" }
+  }
+
+  private async focusSelectionInDrawing(
+    actions: LayerManagerUiActions,
+    selection: ResolvedSelection,
+  ): Promise<void> {
+    if (selection.elementIds.length === 0) {
+      this.notify("Focus in drawing requires an active selection.")
+      return
+    }
+
+    const outcome = actions.focusElementsInDrawing
+      ? actions.focusElementsInDrawing(selection.elementIds)
+      : this.focusElementsViaHostFallback(selection.elementIds)
+
+    if (outcome.ok) {
+      this.announceStatus(
+        outcome.focusedCount === 1
+          ? "Focused 1 element in drawing."
+          : `Focused ${outcome.focusedCount} elements in drawing.`,
+      )
+      return
+    }
+
+    if (outcome.reason === "emptySelection") {
+      this.notify("Focus in drawing requires an active selection.")
+      return
+    }
+    if (outcome.reason === "hostUnavailable") {
+      this.notify("Focus in drawing failed: no active Excalidraw view.")
+      return
+    }
+    if (outcome.reason === "elementsNotFound") {
+      this.notify(
+        "Focus in drawing failed: selected elements were not found in the active drawing.",
+      )
+      return
+    }
+    this.notify("Focus in drawing is unavailable in this Excalidraw version.")
+  }
+
+  private focusRowFilterInput(): boolean {
+    const input = this.#filterInput
+    if (!input || !this.#contentRoot?.contains(input)) {
+      return false
+    }
+    this.cancelDeferredFocusRestore()
+    this.#focusOwnership.setShouldAutofocusContentRoot(false)
+    try {
+      input.focus()
+    } catch {
+      return false
+    }
+    return true
+  }
+
   private renderLiveToolbar(
     container: HTMLElement,
     ownerDocument: Document,
@@ -1632,6 +1873,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       selectedElementCount: liveRenderState.resolvedSelection.elementIds.length,
       reviewScopeActive: liveRenderState.rowFilter.active,
       ungroupLikeIssue: resolveStructuralSelectionIssue(liveRenderState.resolvedSelection),
+      canFocusInDrawing: this.canFocusSelectionInDrawing(actions),
       canPersistTab: !!this.#host.persistSidepanelTab,
       didPersistTab: this.#didPersistTab,
       canCloseTab:
@@ -1671,6 +1913,16 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         }
 
         await this.#selectionActionController.ungroupLikeSelection(
+          actions,
+          this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
+        )
+      },
+      onFocusSelectionInDrawing: async () => {
+        if (!actions) {
+          return
+        }
+
+        await this.focusSelectionInDrawing(
           actions,
           this.#latestSelectionResolution?.selection ?? liveRenderState.resolvedSelection,
         )
@@ -2302,6 +2554,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       })
 
       searchInput.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.keyCode === 229) {
+          event.stopPropagation()
+          return
+        }
+
         if (event.key === "Escape") {
           event.preventDefault()
           event.stopPropagation()
@@ -2333,6 +2590,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       }
       if (!this.#filterReviewScopeHint || this.#filterReviewScopeHint.parentElement !== section) {
         const reviewScopeHint = ownerDocument.createElement("div")
+        reviewScopeHint.id = `${this.#rowDomIdPrefix}-filter-scope-hint`
         reviewScopeHint.style.opacity = "0.65"
         reviewScopeHint.style.fontSize = "11px"
         reviewScopeHint.style.marginBottom = "6px"
@@ -2340,6 +2598,25 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           "Review scope only — move and toolbar commands still act on canonical selected rows."
         section.appendChild(reviewScopeHint)
         this.#filterReviewScopeHint = reviewScopeHint
+      }
+      searchInput.setAttribute?.("aria-describedby", this.#filterReviewScopeHint.id)
+
+      let matchedCount = 0
+      for (const kind of rowFilter.matchKindByNodeId.values()) {
+        if (kind === "self") {
+          matchedCount += 1
+        }
+      }
+      const trimmedQuery = this.#rowFilterQuery.trim()
+      const announcement =
+        matchedCount === 0
+          ? `No matching layers for "${trimmedQuery}".`
+          : matchedCount === 1
+            ? "Showing 1 matching layer."
+            : `Showing ${matchedCount} matching layers.`
+      if (this.#lastFilterStatusAnnouncement !== announcement) {
+        this.#lastFilterStatusAnnouncement = announcement
+        this.announceStatus(announcement)
       }
     } else {
       if (this.#filterClearButton) {
@@ -2349,6 +2626,11 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       if (this.#filterReviewScopeHint) {
         this.#filterReviewScopeHint.remove()
         this.#filterReviewScopeHint = null
+      }
+      searchInput.removeAttribute?.("aria-describedby")
+      if (this.#lastFilterStatusAnnouncement !== null) {
+        this.#lastFilterStatusAnnouncement = null
+        this.announceStatus("Filter cleared.")
       }
     }
 
@@ -2384,6 +2666,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   }
 
   notify(message: string): void {
+    this.announceStatus(message)
     const Notice = this.#host.obsidian?.Notice
     if (Notice) {
       new Notice(message)
@@ -2697,6 +2980,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private clearInteractiveBindings(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#statusLiveRegion = null
+    this.#lastFilterStatusAnnouncement = null
     this.#filterSection = null
     this.#filterControlsRow = null
     this.#filterInput = null
@@ -3058,6 +3343,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
   private resetForViewContextBoundary(): void {
     this.#keyboardHelp.reset()
     this.#statusHeader = null
+    this.#statusLiveRegion = null
+    this.#lastFilterStatusAnnouncement = null
     this.#filterSection = null
     this.#filterControlsRow = null
     this.#filterInput = null
@@ -3891,6 +4178,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         depth: nodeDepth,
         branchContext: nodeBranchContext,
         siblingIndex,
+        siblingCount,
         nodeFrameId,
       }) => {
         const nodeDropTarget = this.resolveDropTargetForNode(node, nodeBranchContext, siblingIndex)
@@ -3937,6 +4225,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           meta: {
             branchContext: nodeBranchContext,
             siblingIndex,
+            siblingCount,
             nodeFrameId,
             nodeDropTarget,
             activeDropHint,
@@ -3956,7 +4245,14 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         this.createRenderedRowRecord(ownerDocument, entry, actions, renameGeneration),
       onReuseRecord: (record, entry) => {
         record.branchContext = entry.meta.branchContext
-        record.siblingIndex = entry.meta.siblingIndex
+        if (
+          record.siblingIndex !== entry.meta.siblingIndex ||
+          record.siblingCount !== entry.meta.siblingCount
+        ) {
+          record.siblingIndex = entry.meta.siblingIndex
+          record.siblingCount = entry.meta.siblingCount
+          paintRowSiblingPosition(record.row, entry.meta.siblingIndex, entry.meta.siblingCount)
+        }
         record.renameInputForAutofocus = null
       },
     })
@@ -3980,6 +4276,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
         rowDomId: entry.rowDomId,
         node: entry.node,
         depth: entry.depth,
+        siblingIndex: entry.meta.siblingIndex,
+        siblingCount: entry.meta.siblingCount,
         selected: entry.selected,
         focused: entry.focused,
         dropHintKind: entry.dropHintKind,
@@ -4027,6 +4325,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       node: entry.node,
       branchContext: entry.meta.branchContext,
       siblingIndex: entry.meta.siblingIndex,
+      siblingCount: entry.meta.siblingCount,
       selected: entry.selected,
       focused: entry.focused,
       filterMatchKind: entry.filterMatchKind,

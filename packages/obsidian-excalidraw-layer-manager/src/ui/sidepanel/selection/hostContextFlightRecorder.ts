@@ -189,7 +189,10 @@ export const traceHostContextLifecycleEvent = (
   category: string,
   message: string,
   payload?: Record<string, unknown>,
-): HostContextFlightRecorderEvent => {
+): HostContextFlightRecorderEvent | null => {
+  if (!isLifecycleDebugEnabled()) {
+    return null
+  }
   const event = recordHostContextFlightRecorderEvent(category, message, payload)
   logLifecycleDebug(message, event.payload ?? undefined)
   return event

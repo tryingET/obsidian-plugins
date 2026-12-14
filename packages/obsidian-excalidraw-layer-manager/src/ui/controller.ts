@@ -6,6 +6,7 @@ import { LayerManagerStore } from "../state/store.js"
 import type {
   CreateGroupFromNodeIdsInput,
   ElementVisualState,
+  FocusElementsInDrawingOutcome,
   LayerManagerRenderer,
   LayerManagerUiActions,
   RenderViewModel,
@@ -93,6 +94,17 @@ const applyExpandedNodeIdsToTree = (
   return anyChanged ? nextNodes : nodes
 }
 
+const collectExpandableNodeIds = (nodes: readonly LayerNode[], out: Set<string>): void => {
+  for (const node of nodes) {
+    if (node.canExpand) {
+      out.add(node.id)
+    }
+    if (node.children.length > 0) {
+      collectExpandableNodeIds(node.children, out)
+    }
+  }
+}
+
 export class LayerManagerController {
   readonly #store: LayerManagerStore
   readonly #renderer: LayerManagerRenderer
@@ -106,6 +118,9 @@ export class LayerManagerController {
   #latestSelectedIds: ReadonlySet<string> = new Set()
   #latestElementStateById: ReadonlyMap<string, ElementVisualState> = new Map()
   #commandFacade: LayerManagerCommandFacade | null = null
+  #focusElementsInDrawing:
+    | ((elementIds: readonly string[]) => FocusElementsInDrawingOutcome)
+    | null = null
   #cachedUiActions: LayerManagerUiActions | null = null
   #suppressNextStoreRender = false
 
@@ -119,6 +134,23 @@ export class LayerManagerController {
 
   readonly #toggleExpandedAction = (nodeId: string): void => {
     this.toggleExpanded(nodeId)
+  }
+
+  readonly #expandAllAction = (): void => {
+    this.expandAll()
+  }
+
+  readonly #collapseAllAction = (): void => {
+    this.collapseAll()
+  }
+
+  readonly #focusElementsInDrawingAction = (
+    elementIds: readonly string[],
+  ): FocusElementsInDrawingOutcome => {
+    if (!this.#focusElementsInDrawing) {
+      return { ok: false, reason: "capabilityMissing" }
+    }
+    return this.#focusElementsInDrawing(elementIds)
   }
 
   readonly #toggleVisibilityNodeAction = async (nodeId: string): Promise<ExecuteIntentOutcome> => {
@@ -328,12 +360,31 @@ export class LayerManagerController {
     this.#renderer.render(model)
   }
 
+  setFocusElementsInDrawing(
+    handler: ((elementIds: readonly string[]) => FocusElementsInDrawingOutcome) | null,
+  ): void {
+    this.#focusElementsInDrawing = handler
+    if (this.#commandFacade) {
+      this.#cachedUiActions = this.buildUiActions(this.#commandFacade)
+    }
+  }
+
   setCommandFacade(commandFacade: LayerManagerCommandFacade): void {
     this.#commandFacade = commandFacade
-    this.#cachedUiActions = {
+    this.#cachedUiActions = this.buildUiActions(commandFacade)
+    this.render()
+  }
+
+  private buildUiActions(commandFacade: LayerManagerCommandFacade): LayerManagerUiActions {
+    return {
       beginInteraction: this.#beginInteractionAction,
       endInteraction: this.#endInteractionAction,
       toggleExpanded: this.#toggleExpandedAction,
+      expandAll: this.#expandAllAction,
+      collapseAll: this.#collapseAllAction,
+      ...(this.#focusElementsInDrawing
+        ? { focusElementsInDrawing: this.#focusElementsInDrawingAction }
+        : {}),
       toggleVisibilityNode: this.#toggleVisibilityNodeAction,
       toggleLockNode: this.#toggleLockNodeAction,
       renameNode: this.#renameNodeAction,
@@ -344,12 +395,29 @@ export class LayerManagerController {
       reparentFromNodeIds: this.#reparentFromNodeIdsAction,
       commands: commandFacade,
     }
-    this.render()
   }
 
   toggleExpanded(nodeId: string): void {
     this.#suppressNextStoreRender = true
     this.#store.toggleExpanded(nodeId)
+    this.applyCurrentExpandedNodeIdsAndRender()
+  }
+
+  expandAll(): void {
+    const expandableIds = new Set<string>()
+    collectExpandableNodeIds(this.#latestTree, expandableIds)
+    this.#suppressNextStoreRender = true
+    this.#store.setExpandedNodeIds(expandableIds)
+    this.applyCurrentExpandedNodeIdsAndRender()
+  }
+
+  collapseAll(): void {
+    this.#suppressNextStoreRender = true
+    this.#store.setExpandedNodeIds(new Set())
+    this.applyCurrentExpandedNodeIdsAndRender()
+  }
+
+  private applyCurrentExpandedNodeIdsAndRender(): void {
     if (this.#latestTree.length === 0) {
       this.#onExpandedStateChanged()
       return

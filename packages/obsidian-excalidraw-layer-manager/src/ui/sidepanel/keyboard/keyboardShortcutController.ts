@@ -114,8 +114,11 @@ interface SidepanelKeyboardShortcutControllerHost {
     direction: "in" | "out",
     context: KeyboardShortcutContext,
   ) => Promise<void>
+  focusSelectionInDrawing?: (context: KeyboardShortcutContext) => Promise<void>
+  focusRowFilterInput?: () => boolean
 
   isTextInputTarget: (target: EventTarget | null) => boolean
+  isInteractiveControlTarget?: (target: EventTarget | null) => boolean
   isKeyboardSuppressed: () => boolean
   releaseKeyboardCapture: () => void
   confirmOutsideFocusOut?: () => void
@@ -153,6 +156,11 @@ export class SidepanelKeyboardShortcutController {
       focusedNodeId: this.#host.getFocusedNodeId(),
       targetTagName,
     })
+
+    if (event.isComposing || event.keyCode === 229) {
+      this.traceIgnoredKeydown(event, "imeComposing")
+      return
+    }
 
     if (this.isAltModifierStateKey(event)) {
       return
@@ -221,6 +229,11 @@ export class SidepanelKeyboardShortcutController {
   ): boolean {
     if (this.#host.isTextInputTarget(event.target)) {
       this.traceIgnoredKeydown(event, "textInputTarget")
+      return true
+    }
+
+    if (this.#host.isInteractiveControlTarget?.(event.target)) {
+      this.traceIgnoredKeydown(event, "interactiveControlTarget")
       return true
     }
 
@@ -408,11 +421,19 @@ export class SidepanelKeyboardShortcutController {
         return true
       case "ArrowRight":
         this.claimKeyboardShortcut(event)
-        this.handleArrowRight(context)
+        if (event.shiftKey && context.actions.expandAll) {
+          context.actions.expandAll()
+        } else {
+          this.handleArrowRight(context)
+        }
         return true
       case "ArrowLeft":
         this.claimKeyboardShortcut(event)
-        this.handleArrowLeft(context)
+        if (event.shiftKey && context.actions.collapseAll) {
+          context.actions.collapseAll()
+        } else {
+          this.handleArrowLeft(context)
+        }
         return true
       default:
         return false
@@ -477,7 +498,32 @@ export class SidepanelKeyboardShortcutController {
       )
     }
 
+    if (event.key === "/" && !event.shiftKey && this.#host.focusRowFilterInput) {
+      if (this.#host.focusRowFilterInput()) {
+        this.claimKeyboardShortcut(event)
+        return true
+      }
+      return false
+    }
+
     switch (normalizedKey) {
+      case "v":
+        return this.runClaimedKeyboardUiAction(event, "Keyboard visibility toggle failed", () =>
+          this.runKeyboardToggleVisibility(context),
+        )
+      case "l":
+        return this.runClaimedKeyboardUiAction(event, "Keyboard lock toggle failed", () =>
+          this.runKeyboardToggleLock(context),
+        )
+      case "z":
+        if (event.shiftKey || !this.#host.focusSelectionInDrawing) {
+          return false
+        }
+        return this.runClaimedKeyboardUiAction(
+          event,
+          "Focus in drawing failed",
+          () => this.#host.focusSelectionInDrawing?.(context) ?? Promise.resolve(),
+        )
       case "f":
         return this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
           this.runKeyboardReorder(context, event.shiftKey ? "front" : "forward"),
@@ -947,6 +993,64 @@ export class SidepanelKeyboardShortcutController {
     }
 
     this.#host.beginInlineRename(focusedNode.id, focusedNode.label)
+  }
+
+  private async runKeyboardToggleVisibility(context: KeyboardShortcutContext): Promise<void> {
+    const explicitSelectedNodeIds = resolveExplicitSelectionNodeIds({
+      explicitSelectedNodes: context.explicitSelectedNodes,
+    })
+    const explicitSelectedNodeId =
+      explicitSelectedNodeIds.length === 1 ? (explicitSelectedNodeIds[0] ?? null) : null
+    if (explicitSelectedNodeId) {
+      await context.actions.toggleVisibilityNode(explicitSelectedNodeId)
+      return
+    }
+
+    if (context.selection.elementIds.length > 0) {
+      await context.actions.commands.toggleVisibility({
+        elementIds: context.selection.elementIds,
+      })
+      return
+    }
+
+    const focusedNodeId = this.resolveFocusedNodeIdOrNotify(
+      context,
+      renderKeyboardSelectionRequirementMessage("visibility toggle"),
+    )
+    if (!focusedNodeId) {
+      return
+    }
+
+    await context.actions.toggleVisibilityNode(focusedNodeId)
+  }
+
+  private async runKeyboardToggleLock(context: KeyboardShortcutContext): Promise<void> {
+    const explicitSelectedNodeIds = resolveExplicitSelectionNodeIds({
+      explicitSelectedNodes: context.explicitSelectedNodes,
+    })
+    const explicitSelectedNodeId =
+      explicitSelectedNodeIds.length === 1 ? (explicitSelectedNodeIds[0] ?? null) : null
+    if (explicitSelectedNodeId) {
+      await context.actions.toggleLockNode(explicitSelectedNodeId)
+      return
+    }
+
+    if (context.selection.elementIds.length > 0) {
+      await context.actions.commands.toggleLock({
+        elementIds: context.selection.elementIds,
+      })
+      return
+    }
+
+    const focusedNodeId = this.resolveFocusedNodeIdOrNotify(
+      context,
+      renderKeyboardSelectionRequirementMessage("lock toggle"),
+    )
+    if (!focusedNodeId) {
+      return
+    }
+
+    await context.actions.toggleLockNode(focusedNodeId)
   }
 
   private async runKeyboardDeleteSelectionOrFocused(

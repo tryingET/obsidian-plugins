@@ -34,6 +34,8 @@ interface SidepanelRowRenderInput {
   readonly rowDomId: string
   readonly node: LayerNode
   readonly depth: number
+  readonly siblingIndex?: number
+  readonly siblingCount?: number
   readonly selected: boolean
   readonly focused: boolean
   readonly dropHintKind: SidepanelRowDropHintKind | null
@@ -199,10 +201,27 @@ const resolveLockActionIcon = (state: SidepanelRowVisualState): SidepanelRowActi
 }
 
 const styleRowActionButton = (button: HTMLButtonElement): void => {
+  button.tabIndex = -1
   button.style.flexShrink = "0"
   button.style.border = "1px solid var(--background-modifier-border, rgba(120,120,120,0.16))"
   button.style.background = "var(--background-primary-alt, rgba(120,120,120,0.04))"
   button.style.opacity = "0.85"
+}
+
+export function paintRowSiblingPosition(
+  row: HTMLElement,
+  siblingIndex: number,
+  siblingCount: number,
+): void {
+  if (siblingCount <= 0 || siblingIndex < 0) {
+    row.removeAttribute?.("aria-posinset")
+    row.removeAttribute?.("aria-setsize")
+    return
+  }
+  const posInSet = `${siblingIndex + 1}`
+  const setSize = `${siblingCount}`
+  row.setAttribute?.("aria-posinset", posInSet)
+  row.setAttribute?.("aria-setsize", setSize)
 }
 
 export function paintRowFocus(row: HTMLElement, focused: boolean): void {
@@ -268,6 +287,9 @@ export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRow
   row.ariaLabel = rowDescriptors.ariaLabel
   row.ariaSelected = input.selected ? "true" : "false"
   row.ariaLevel = `${input.depth + 1}`
+  if (input.siblingIndex !== undefined && input.siblingCount !== undefined) {
+    paintRowSiblingPosition(row, input.siblingIndex, input.siblingCount)
+  }
   if (input.node.canExpand || input.node.children.length > 0) {
     // Filter projections may intentionally suppress expand/collapse controls while still
     // exposing a descendant subtree directly. Keep the tree hierarchy state truthful to the
@@ -332,6 +354,7 @@ const appendExpandControl = (
   if (node.canExpand && actions) {
     const expandButton = ownerDocument.createElement("button")
     expandButton.type = "button"
+    expandButton.tabIndex = -1
     expandButton.textContent = node.isExpanded ? "▾" : "▸"
     expandButton.style.minWidth = `${input.styleConfig.iconButtonSizePx}px`
     expandButton.style.minHeight = `${input.styleConfig.iconButtonSizePx}px`
@@ -374,6 +397,7 @@ const appendLabelOrRenameInput = (
     const renameInput = input.ownerDocument.createElement("input")
     renameInput.type = "text"
     renameInput.value = inlineRenameState.draft
+    renameInput.ariaLabel = `Rename ${input.node.label}`
     renameInput.style.flex = "1"
     renameInput.style.fontSize = `${input.styleConfig.rowFontSizePx}px`
     renameInput.style.padding = "1px 3px"
@@ -388,6 +412,11 @@ const appendLabelOrRenameInput = (
     })
 
     renameInput.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) {
+        event.stopPropagation()
+        return
+      }
+
       if (event.key === "Enter") {
         event.preventDefault()
         event.stopPropagation()

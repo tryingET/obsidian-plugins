@@ -10,6 +10,7 @@ interface SidepanelRowTreeVisitInput {
   readonly depth: number
   readonly branchContext: SidepanelRowTreeBranchContext
   readonly siblingIndex: number
+  readonly siblingCount: number
   readonly nodeFrameId: string | null
   readonly childBranchContext: SidepanelRowTreeBranchContext
 }
@@ -30,6 +31,7 @@ const hasVisibleChildren = (node: VisibleRowNode): boolean => {
 }
 
 export const renderSidepanelRowTree = (input: SidepanelRowTreeRenderInput): void => {
+  const siblingCount = input.nodes.length
   for (const [siblingIndex, node] of input.nodes.entries()) {
     const nodeFrameId = input.resolveNodeFrameId(node, input.branchContext)
 
@@ -46,6 +48,7 @@ export const renderSidepanelRowTree = (input: SidepanelRowTreeRenderInput): void
       depth: input.depth,
       branchContext: input.branchContext,
       siblingIndex,
+      siblingCount,
       nodeFrameId,
       childBranchContext,
     })

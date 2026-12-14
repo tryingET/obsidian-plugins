@@ -80,7 +80,9 @@ function isToolbarAttached(
     !toolbar.groupButton ||
     toolbar.groupButton.parentElement !== toolbar.container ||
     !toolbar.moveOutOfGroupButton ||
-    toolbar.moveOutOfGroupButton.parentElement !== toolbar.container
+    toolbar.moveOutOfGroupButton.parentElement !== toolbar.container ||
+    (toolbar.focusInDrawingButton &&
+      toolbar.focusInDrawingButton.parentElement !== toolbar.container)
   ) {
     return false
   }
@@ -129,6 +131,7 @@ export function patchSelection(input: {
   readonly tree: HTMLElement | null
   readonly mounted: ReadonlyMap<string, SelectionPatchMountedRow>
   readonly toolbar: SidepanelMountedToolbarControls | null
+  readonly canFocusInDrawing?: boolean
   readonly quickMove: SidepanelMountedQuickMoveControls | null
   readonly lastQuickMoveDestination: LastQuickMoveDestination | null
   readonly recentQuickMoveDestinations: readonly LastQuickMoveDestination[]
@@ -274,6 +277,10 @@ export function patchSelection(input: {
   }
   if (toolbar.moveOutOfGroupButton) {
     toolbar.moveOutOfGroupButton.disabled = selectedElementCount === 0 || !!selectionIssue
+  }
+  if (toolbar.focusInDrawingButton) {
+    toolbar.focusInDrawingButton.disabled =
+      selectedElementCount === 0 || input.canFocusInDrawing === false
   }
 
   const nextHasSelection = selectedElementCount > 0

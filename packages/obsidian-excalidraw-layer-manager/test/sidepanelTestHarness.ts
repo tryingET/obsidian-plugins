@@ -3,6 +3,8 @@ import { vi } from "vitest"
 interface FakeDomEventInit {
   key?: string
   code?: string
+  keyCode?: number
+  isComposing?: boolean
   ctrlKey?: boolean
   metaKey?: boolean
   altKey?: boolean
@@ -15,6 +17,8 @@ export class FakeDomEvent {
   readonly type: string
   readonly key: string
   readonly code: string
+  readonly keyCode: number
+  readonly isComposing: boolean
   readonly ctrlKey: boolean
   readonly metaKey: boolean
   readonly altKey: boolean
@@ -29,6 +33,8 @@ export class FakeDomEvent {
     this.type = type
     this.key = init.key ?? ""
     this.code = init.code ?? ""
+    this.keyCode = init.keyCode ?? 0
+    this.isComposing = init.isComposing ?? false
     this.ctrlKey = init.ctrlKey ?? false
     this.metaKey = init.metaKey ?? false
     this.altKey = init.altKey ?? false

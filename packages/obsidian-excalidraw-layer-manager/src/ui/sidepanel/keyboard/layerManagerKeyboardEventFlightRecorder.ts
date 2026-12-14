@@ -14,6 +14,16 @@ const recorder = createGlobalKeyboardEventFlightRecorder({
   shouldTrace: (event) => event.code === "Space" || event.altKey || event.ctrlKey || event.metaKey,
 })
 
-export const traceKeyboardEventIfRelevant = recorder.traceKeyboardEventIfRelevant
+export const isKeyEventDebugEnabled = recorder.isDebugEnabled
+export const traceKeyboardEventIfRelevant = (
+  source: string,
+  event: KeyboardEvent,
+  payload?: Record<string, unknown>,
+): void => {
+  if (!recorder.isDebugEnabled()) {
+    return
+  }
+  recorder.traceKeyboardEventIfRelevant(source, event, payload)
+}
 export const clearKeyEventTrace = recorder.clearKeyEventTrace
 export const installKeyEventFlightRecorderGlobals = recorder.installKeyEventFlightRecorderGlobals

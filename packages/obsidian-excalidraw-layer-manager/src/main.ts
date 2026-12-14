@@ -19,10 +19,15 @@ import {
 } from "./runtime/snapshotEquivalence.js"
 import { LayerManagerController } from "./ui/controller.js"
 import { createExcalidrawSidepanelRenderer } from "./ui/excalidrawSidepanelRenderer.js"
-import { ConsoleRenderer, type LayerManagerRenderer } from "./ui/renderer.js"
+import {
+  ConsoleRenderer,
+  type FocusElementsInDrawingOutcome,
+  type LayerManagerRenderer,
+} from "./ui/renderer.js"
 import {
   clearKeyEventTrace,
   installKeyEventFlightRecorderGlobals,
+  isKeyEventDebugEnabled,
 } from "./ui/sidepanel/keyboard/layerManagerKeyboardEventFlightRecorder.js"
 import {
   createSidepanelHostContextCoordinator,
@@ -36,6 +41,7 @@ import {
 } from "./ui/sidepanel/selection/hostContextFlightRecorder.js"
 import {
   describeHostViewContext,
+  ensureHostViewContextState,
   recoverHostViewFromReplacedLeaf,
   type SidepanelReleasedViewContext,
 } from "./ui/sidepanel/selection/hostViewContext.js"
@@ -1000,6 +1006,62 @@ export const createLayerManagerRuntime = (
     }
   }
 
+  const focusElementsInDrawing = (elementIds: readonly string[]): FocusElementsInDrawingOutcome => {
+    if (elementIds.length === 0) {
+      return { ok: false, reason: "emptySelection" }
+    }
+
+    if (disposed || hostFocusReleased || hostContextSnapshot.state !== "live") {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+
+    if (!ensureHostViewContextState(ea).ok) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+
+    const idSet = new Set(elementIds)
+    const viewElements = ea.getViewElements?.() ?? []
+    const matched = viewElements.filter(
+      (element) => !!element && !element.isDeleted && idSet.has(element.id),
+    )
+    if (matched.length === 0) {
+      return { ok: false, reason: "elementsNotFound" }
+    }
+
+    if (typeof ea.viewZoomToElements === "function") {
+      ea.viewZoomToElements(false, matched)
+      return { ok: true, focusedCount: matched.length }
+    }
+
+    const api = ea.getExcalidrawAPI?.()
+    if (typeof api?.zoomToFit === "function") {
+      api.zoomToFit(matched, undefined, 0.05)
+      return { ok: true, focusedCount: matched.length }
+    }
+
+    if (typeof api?.scrollToContent === "function") {
+      api.scrollToContent(matched, { fitToViewport: true, animate: true })
+      return { ok: true, focusedCount: matched.length }
+    }
+
+    return { ok: false, reason: "capabilityMissing" }
+  }
+
+  controller.setFocusElementsInDrawing(focusElementsInDrawing)
   controller.setCommandFacade(commands)
 
   const toggleExpanded = (nodeId: string): void => {
@@ -1070,16 +1132,14 @@ const resolveScriptEa = (): EaLike | undefined => {
 const scriptEa = resolveScriptEa()
 if (scriptEa) {
   const Notice = scriptEa.obsidian?.Notice
-  installHostContextFlightRecorderGlobals({ Notice })
-  installKeyEventFlightRecorderGlobals()
-  clearHostContextFlightRecorder()
-  clearKeyEventTrace()
-  traceHostContextLifecycleEvent("startup", "LayerManager script executed", {
-    runtimeAppResolved: resolveRuntimeApp(scriptEa) !== null,
-    ...describeHostViewContext(scriptEa),
-  })
-
   if (isLifecycleDebugEnabled()) {
+    installHostContextFlightRecorderGlobals({ Notice })
+    clearHostContextFlightRecorder()
+    traceHostContextLifecycleEvent("startup", "LayerManager script executed", {
+      runtimeAppResolved: resolveRuntimeApp(scriptEa) !== null,
+      ...describeHostViewContext(scriptEa),
+    })
+
     if (Notice) {
       new Notice("[LMX] LayerManager script executed.", 2200)
     }
@@ -1089,28 +1149,34 @@ if (scriptEa) {
       ...describeHostViewContext(scriptEa),
     })
   }
+  if (isKeyEventDebugEnabled()) {
+    installKeyEventFlightRecorderGlobals()
+    clearKeyEventTrace()
+  }
 
   runtimeGlobal.excalidrawLayerManagerRuntime?.dispose?.()
   const candidate = createLayerManagerRuntime(scriptEa)
   // A synchronous host open/focus callback can terminally close startup.
   if (!candidate.isDisposed()) runtimeGlobal.excalidrawLayerManagerRuntime = candidate
 } else {
-  installHostContextFlightRecorderGlobals()
-  installKeyEventFlightRecorderGlobals()
-  clearHostContextFlightRecorder()
-  clearKeyEventTrace()
-  traceHostContextLifecycleEvent(
-    "startup",
-    "No active Excalidraw context (ea missing). Open an Excalidraw drawing and rerun LayerManager.",
-    {
-      hasScriptEa: false,
-      runtimeAppResolved: false,
-    },
-  )
-
   if (isLifecycleDebugEnabled()) {
+    installHostContextFlightRecorderGlobals()
+    clearHostContextFlightRecorder()
+    traceHostContextLifecycleEvent(
+      "startup",
+      "No active Excalidraw context (ea missing). Open an Excalidraw drawing and rerun LayerManager.",
+      {
+        hasScriptEa: false,
+        runtimeAppResolved: false,
+      },
+    )
+
     console.log(
       "[LMX] No active Excalidraw context (ea missing). Open an Excalidraw drawing and rerun LayerManager.",
     )
+  }
+  if (isKeyEventDebugEnabled()) {
+    installKeyEventFlightRecorderGlobals()
+    clearKeyEventTrace()
   }
 }

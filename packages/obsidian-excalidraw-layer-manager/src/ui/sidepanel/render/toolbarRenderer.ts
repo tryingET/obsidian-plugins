@@ -6,6 +6,7 @@ export interface SidepanelMountedToolbarControls {
   readonly groupButton: HTMLButtonElement | null
   readonly reorderButtons: readonly HTMLButtonElement[]
   readonly moveOutOfGroupButton: HTMLButtonElement | null
+  readonly focusInDrawingButton: HTMLButtonElement | null
 }
 
 interface SidepanelToolbarRenderInput {
@@ -15,6 +16,7 @@ interface SidepanelToolbarRenderInput {
   readonly selectedElementCount: number
   readonly reviewScopeActive: boolean
   readonly ungroupLikeIssue: string | null
+  readonly canFocusInDrawing?: boolean
   readonly canPersistTab: boolean
   readonly didPersistTab: boolean
   readonly canCloseTab: boolean
@@ -37,6 +39,7 @@ interface SidepanelToolbarRenderInput {
   readonly onGroupSelected: () => Promise<void>
   readonly onReorderSelected: (mode: ReorderMode) => Promise<void>
   readonly onUngroupLikeSelection: () => Promise<void>
+  readonly onFocusSelectionInDrawing?: () => Promise<void>
   readonly onTogglePersistLastMoveAcrossRestarts: (nextPreference: boolean) => Promise<boolean>
   readonly onNotify: (message: string) => void
   readonly onPersistTab: () => boolean
@@ -108,6 +111,7 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
       groupButton: null,
       reorderButtons: [],
       moveOutOfGroupButton: null,
+      focusInDrawingButton: null,
     })
     return toolbar
   }
@@ -131,12 +135,28 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
   moveOutOfGroupButton.disabled = input.selectedElementCount === 0 || !!input.ungroupLikeIssue
   toolbar.appendChild(moveOutOfGroupButton)
 
+  const focusInDrawingButton = createStyledToolbarIconButton(
+    input,
+    {
+      iconName: "crosshair",
+      fallbackLabel: "⌖",
+      title: "Focus in drawing",
+    },
+    async () => {
+      await input.onFocusSelectionInDrawing?.()
+    },
+  )
+  focusInDrawingButton.disabled =
+    input.selectedElementCount === 0 || input.canFocusInDrawing === false
+  toolbar.appendChild(focusInDrawingButton)
+
   input.onMountedControls?.({
     container: toolbar,
     hasActions: true,
     groupButton,
     reorderButtons,
     moveOutOfGroupButton,
+    focusInDrawingButton,
   })
 
   return toolbar

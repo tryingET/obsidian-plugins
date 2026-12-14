@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { EaLike, RawExcalidrawElement } from "../src/adapter/excalidraw-types.js"
 import { createLayerManagerRuntime } from "../src/main.js"
-import { clearHostContextFlightRecorder } from "../src/ui/sidepanel/selection/hostContextFlightRecorder.js"
+import {
+  clearHostContextFlightRecorder,
+  installHostContextFlightRecorderGlobals,
+  SIDEPANEL_LIFECYCLE_DEBUG_FLAG,
+} from "../src/ui/sidepanel/selection/hostContextFlightRecorder.js"
 import type { SidepanelTabHarness } from "./sidepanelTestHarness.js"
 import {
   dispatchKeydown,
@@ -490,11 +494,19 @@ describe("runtime active-view refresh", () => {
 
     fakeDocument = new FakeDocument()
     globalRecord["document"] = fakeDocument as unknown as Document
+    globalRecord[SIDEPANEL_LIFECYCLE_DEBUG_FLAG] = true
+    installHostContextFlightRecorderGlobals()
     clearHostContextFlightRecorder()
   })
 
   afterEach(() => {
     clearHostContextFlightRecorder()
+    Reflect.deleteProperty(globalRecord, SIDEPANEL_LIFECYCLE_DEBUG_FLAG)
+    Reflect.deleteProperty(globalRecord, "LMX_HOST_CONTEXT_TRACE_READ")
+    Reflect.deleteProperty(globalRecord, "LMX_HOST_CONTEXT_TRACE_CLEAR")
+    Reflect.deleteProperty(globalRecord, "LMX_HOST_CONTEXT_TRACE_DUMP")
+    Reflect.deleteProperty(globalRecord, "LMX_HOST_CONTEXT_TRACE_COPY")
+    Reflect.deleteProperty(globalRecord, "__LMX_HOST_CONTEXT_FLIGHT_RECORDER__")
 
     if (hadDocumentProperty) {
       globalRecord["document"] = previousDocumentValue

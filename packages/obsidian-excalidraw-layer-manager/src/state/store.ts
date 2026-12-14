@@ -60,4 +60,8 @@ export class LayerManagerStore {
     }
     this.update({ expandedNodeIds: next })
   }
+
+  setExpandedNodeIds(expandedNodeIds: ReadonlySet<string>): void {
+    this.update({ expandedNodeIds })
+  }
 }
