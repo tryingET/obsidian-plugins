@@ -1,0 +1,259 @@
+{
+  "task": 10713,
+  "recordedDate": "2026-12-14",
+  "tsQualityCommit": "12c7514d5639d9a80fe0c2aa3b5886ab63ebed76",
+  "negativeControlTsQualityCommit": "5835e98",
+  "reviewedDiffRange": ["3dec2be7", "91a5105c"],
+  "validationRuns": {
+    "u3AgainstPostFixTsQuality": {
+      "runId": "2026-12-14T00-48-10-616Z",
+      "diffContext": "-U3",
+      "outcome": "pass",
+      "mergeConfidence": 100,
+      "regionsCount": 29,
+      "hunk0": {
+        "filePath": "src/domain/treeBuilder.ts",
+        "hunkId": "hunk-0",
+        "kind": "deletion",
+        "span": { "startLine": 137, "endLine": 136 },
+        "hunkSpan": { "startLine": 134, "endLine": 139 },
+        "selectedSitesInHunk0": 0
+      },
+      "strata": { "total": 19, "sampled": 5 },
+      "analysisWarnings": [
+        {
+          "code": "unsampled-mutation-strata",
+          "message": "Mutation sampling covered 5 of 19 eligible strata under maxSites=5; 14 stratum/strata had zero selected sites."
+        }
+      ],
+      "executedMutants": [
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 160,
+          "operator": "condition",
+          "status": "killed",
+          "stratum": "src/domain/treeBuilder.ts#region:160-175",
+          "inU0AddedRange": true
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 181,
+          "operator": "===",
+          "status": "killed",
+          "stratum": "src/domain/treeBuilder.ts#region:181-183",
+          "inU0AddedRange": true
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 189,
+          "operator": "condition",
+          "status": "killed",
+          "stratum": "src/domain/treeBuilder.ts#region:185-206",
+          "inU0AddedRange": true
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 209,
+          "operator": "condition",
+          "status": "killed",
+          "stratum": "src/domain/treeBuilder.ts#region:208-222",
+          "inU0AddedRange": true
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 224,
+          "operator": "condition",
+          "status": "killed",
+          "stratum": "src/domain/treeBuilder.ts#region:224-229",
+          "inU0AddedRange": true
+        }
+      ],
+      "executedCount": 5,
+      "offChangeCount": 0,
+      "lines134Or139Selected": 0
+    },
+    "u0WrapperAgainstPostFixTsQuality": {
+      "runId": "2026-12-14T00-51-19-293Z",
+      "diffContext": "-U0",
+      "command": "LMX_TS_QUALITY_DIFF_RANGE='3dec2be7 91a5105c' node build/run-ts-quality.mjs",
+      "outcome": "pass",
+      "mergeConfidence": 100,
+      "regionsCount": 29,
+      "hunk0": {
+        "filePath": "src/domain/treeBuilder.ts",
+        "hunkId": "hunk-0",
+        "kind": "deletion",
+        "span": { "startLine": 137, "endLine": 136 },
+        "hunkSpan": { "startLine": 137, "endLine": 136 },
+        "selectedSitesInHunk0": 0
+      },
+      "strata": { "total": 19, "sampled": 5 },
+      "analysisWarnings": [
+        {
+          "code": "unsampled-mutation-strata",
+          "message": "Mutation sampling covered 5 of 19 eligible strata under maxSites=5; 14 stratum/strata had zero selected sites."
+        }
+      ],
+      "executedLines": [160, 181, 189, 209, 224],
+      "executedCount": 5,
+      "offChangeCount": 0,
+      "lines134Or139Selected": 0
+    },
+    "negativeControlPreFix": {
+      "runId": "2026-12-13T16-39-09-619Z",
+      "tsQualityCommit": "5835e98",
+      "diffContext": "-U3",
+      "executedMutants": [
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 134,
+          "operator": "&&",
+          "status": "killed",
+          "inU0AddedRange": false
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 134,
+          "operator": "&&",
+          "status": "killed",
+          "inU0AddedRange": false
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 134,
+          "operator": "===",
+          "status": "killed",
+          "inU0AddedRange": false
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 139,
+          "operator": "condition",
+          "status": "killed",
+          "inU0AddedRange": false
+        },
+        {
+          "filePath": "src/domain/treeBuilder.ts",
+          "line": 139,
+          "operator": "<=",
+          "status": "survived",
+          "inU0AddedRange": false
+        }
+      ],
+      "executedCount": 5,
+      "offChangeCount": 5,
+      "lines134Or139Selected": 5
+    }
+  },
+  "historicalH1Audit": {
+    "summary": {
+      "spanBearingPreFixRunsAudited": 6,
+      "spanBearingPreFixMutantsExecuted": 20,
+      "spanBearingPreFixMutantsOffChange": 20,
+      "offChangeRatioPct": 100,
+      "breakdown": {
+        "repoPrefixPathMismatchOffChange": 10,
+        "u3ContextLineLeakageOffChange": 10
+      },
+      "postU0WrapperRun20261213T2000": {
+        "executed": 2,
+        "offChange": 0
+      },
+      "legacyNoSpanApril2026Runs": {
+        "runs": 5,
+        "executed": 25,
+        "status": "indeterminate_no_span_in_legacy_schema"
+      }
+    },
+    "runs": [
+      {
+        "runId": "2026-09-08T02-26-03-297Z",
+        "range": "e38c8cdf..b6bf57ff",
+        "cause": "repo-prefixed diff headers prevented changed-region match",
+        "u0AddedLinesInFile": [63],
+        "executed": [
+          "src/adapter/excalidrawAdapter.ts:39",
+          "src/adapter/excalidrawAdapter.ts:43",
+          "src/adapter/excalidrawAdapter.ts:71",
+          "src/adapter/excalidrawAdapter.ts:71",
+          "src/adapter/excalidrawAdapter.ts:72"
+        ],
+        "offChangeCount": 5,
+        "executedCount": 5
+      },
+      {
+        "runId": "2026-09-08T06-06-57-087Z",
+        "range": "e38c8cdf..b6bf57ff",
+        "cause": "repo-prefixed diff headers prevented changed-region match",
+        "u0AddedLinesInFile": [63],
+        "executed": [
+          "src/adapter/excalidrawAdapter.ts:39",
+          "src/adapter/excalidrawAdapter.ts:43",
+          "src/adapter/excalidrawAdapter.ts:71",
+          "src/adapter/excalidrawAdapter.ts:71",
+          "src/adapter/excalidrawAdapter.ts:72"
+        ],
+        "offChangeCount": 5,
+        "executedCount": 5
+      },
+      {
+        "runId": "2026-09-08T06-29-23-825Z",
+        "range": "e38c8cdf..b6bf57ff",
+        "cause": "-U3 context lines 250 and 289 leaked around changed lines 252 and 291",
+        "u0AddedLinesInFile": [252, 291],
+        "executed": [
+          "src/ui/sidepanel/prompt/promptInteractionService.ts:250",
+          "src/ui/sidepanel/prompt/promptInteractionService.ts:289"
+        ],
+        "offChangeCount": 2,
+        "executedCount": 2
+      },
+      {
+        "runId": "2026-09-08T06-43-31-014Z",
+        "range": "e38c8cdf..b6bf57ff",
+        "cause": "-U3 context lines 250 and 289 leaked around changed lines 252 and 291",
+        "u0AddedLinesInFile": [252, 291],
+        "executed": [
+          "src/ui/sidepanel/prompt/promptInteractionService.ts:250",
+          "src/ui/sidepanel/prompt/promptInteractionService.ts:289"
+        ],
+        "offChangeCount": 2,
+        "executedCount": 2
+      },
+      {
+        "runId": "2026-09-08T06-44-29-817Z",
+        "range": "e38c8cdf..b6bf57ff",
+        "cause": "-U3 context line 250 leaked around changed line 252",
+        "u0AddedLinesInFile": [252, 291],
+        "executed": ["src/ui/sidepanel/prompt/promptInteractionService.ts:250"],
+        "offChangeCount": 1,
+        "executedCount": 1
+      },
+      {
+        "runId": "2026-12-13T16-39-09-619Z",
+        "range": "3dec2be7..91a5105c",
+        "cause": "-U3 context lines 134 and 139 leaked around pure deletion hunk @@ -134,13 +134,6 @@",
+        "u0AddedLinesInHunk0": [],
+        "executed": [
+          "src/domain/treeBuilder.ts:134",
+          "src/domain/treeBuilder.ts:134",
+          "src/domain/treeBuilder.ts:134",
+          "src/domain/treeBuilder.ts:139",
+          "src/domain/treeBuilder.ts:139"
+        ],
+        "offChangeCount": 5,
+        "executedCount": 5
+      },
+      {
+        "runId": "2026-12-13T20-00-36-737Z",
+        "range": "91a5105c..32ab7a35",
+        "cause": "post -U0 wrapper fix; both executed mutants landed on changed line 139",
+        "u0AddedLinesInFile": [139],
+        "executed": ["src/domain/treeBuilder.ts:139", "src/domain/treeBuilder.ts:139"],
+        "offChangeCount": 0,
+        "executedCount": 2
+      }
+    ]
+  },
+  "verdict": "retired_counterexample_all_post_fix_mutants_in_u0_added_ranges"
+}
