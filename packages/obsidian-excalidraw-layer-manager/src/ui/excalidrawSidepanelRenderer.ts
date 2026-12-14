@@ -1,5 +1,6 @@
 import type {
   ObsidianAppLike,
+  ObsidianLike,
   RawExcalidrawElement,
   SidepanelLeafLike,
 } from "../adapter/excalidraw-types.js"
@@ -29,6 +30,7 @@ import {
   localShortcut,
   treeShortcuts,
 } from "./sidepanel/keyboard/featureRegistry.js"
+import { keyboardCopy, keyboardLocale } from "./sidepanel/keyboard/keyboardCopy.js"
 import {
   type KeyboardShortcutContext,
   type RowSelectionGesture,
@@ -147,12 +149,6 @@ import {
 } from "./sidepanel/settings/settingsWriteQueue.js"
 
 type SidepanelTabLike = SidepanelMountTabLike
-
-interface ObsidianLike {
-  Notice?: new (message: string, timeout?: number) => unknown
-  getIcon?: (iconName: string) => HTMLElement | null
-  app?: ObsidianAppLike
-}
 
 interface ReconciledRowMeta {
   readonly branchContext: DragDropBranchContext
@@ -745,7 +741,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     readonly projection: ReturnType<typeof buildSidepanelQuickMoveDestinationProjection>
   } | null = null
   readonly #rowDomIdPrefix = `lmx-row-${++nextSidepanelRendererInstanceId}`
-  readonly #keyboardHelp = new SidepanelKeyboardHelp(`${this.#rowDomIdPrefix}-help`)
+  readonly #keyboardHelp: SidepanelKeyboardHelp
 
   readonly #contentKeydownHandler = (event: KeyboardEvent): void => {
     if (this.#keyboardHelp.ownsTarget(event.target)) return
@@ -910,6 +906,10 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     private readonly lifecycle?: SidepanelLifecycleCallbacks,
   ) {
     this.#host = host
+    this.#keyboardHelp = new SidepanelKeyboardHelp(
+      `${this.#rowDomIdPrefix}-help`,
+      keyboardCopy(keyboardLocale(host.obsidian)),
+    )
     this.#followCanvasController = new SidepanelFollowCanvasController({
       isAuthorizedForTarget: (target) => {
         if (

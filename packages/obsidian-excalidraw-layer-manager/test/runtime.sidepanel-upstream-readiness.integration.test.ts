@@ -91,6 +91,7 @@ const dispatchBubblingKeyEvent = (
 }
 
 interface UpstreamFixtureOptions {
+  readonly getLanguage?: () => string
   readonly elements?: RawExcalidrawElement[]
   readonly selectedIds?: string[]
   readonly zoomMode?: "ea" | "apiZoomToFit" | "apiScrollToContent" | "none"
@@ -164,6 +165,7 @@ const makeFixture = (document: FakeDocument, options: UpstreamFixtureOptions = {
     getExcalidrawAPI: () => api,
     createSidepanelTab: () => tab.tab,
     obsidian: {
+      ...(options.getLanguage ? { getLanguage: options.getLanguage } : {}),
       Notice: class FakeNotice {
         constructor(message: string) {
           notices.push(message)
@@ -214,6 +216,41 @@ describe("upstream readiness UX, AX, and Focus-in-drawing guarantees", () => {
     runtimes.push(f.runtime)
     return f
   }
+
+  it("given a German host, opening help shows localized names and commands with the same keys", () => {
+    const f = create({ getLanguage: () => "de-AT" })
+    const button = findButtonByTitle(f.root(), "Tastenkürzel")
+    expect(button).toBeDefined()
+    if (!button) throw new Error("Expected German help button")
+    expect(button).toMatchObject({ title: "Tastenkürzel", ariaLabel: "Tastenkürzel" })
+    expect(button.getAttribute("lang")).toBe("de")
+    button.click()
+    const panel = findElements(f.root(), (el) => el.id === button.getAttribute("aria-controls"))[0]
+    expect(panel).toMatchObject({ ariaLabel: "Tastenkürzel" })
+    expect(panel?.getAttribute("lang")).toBe("de")
+    expect(panel?.textContent).toMatch(/^Tastenkürzel \(\d+ Befehle\)/)
+    expect(panel?.textContent).toContain("Shift+←/→ Alle ein-/ausklappen")
+    expect(panel?.textContent).toContain("Delete / Backspace Löschen")
+    expect(panel?.textContent).toContain("Z Auswahl in der Zeichnung anzeigen (Zoom anpassen)")
+    expect(panel?.textContent).toContain(
+      "Shift+Z Ansicht folgt dem Fokus (ein/aus, Zoom bleibt gleich)",
+    )
+    expect(panel?.textContent).toContain("Space / N / M Zeile auswählen oder abwählen")
+    expect(panel?.textContent).not.toContain("select/deselect row")
+    expect(f.updateScene).not.toHaveBeenCalled()
+  })
+
+  it("given a failing language API, help remains available and marked as English", () => {
+    const f = create({
+      getLanguage: () => {
+        throw new Error("Host language unavailable")
+      },
+    })
+    const button = findButtonByTitle(f.root(), "Keyboard shortcuts")
+    expect(button?.getAttribute("lang")).toBe("en")
+    const panel = findElements(f.root(), (el) => el.id === button?.getAttribute("aria-controls"))[0]
+    expect(panel?.textContent).toContain("Shift+←/→ collapse/expand all")
+  })
 
   it("zooms to selected group members without mutating scene or selection via toolbar and Z", async () => {
     const f = create()

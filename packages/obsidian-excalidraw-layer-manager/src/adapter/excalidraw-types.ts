@@ -106,6 +106,7 @@ export interface ObsidianAppLike {
 }
 
 export interface ObsidianLike {
+  getLanguage?: () => string
   Notice?: new (message: string, timeout?: number) => unknown
   getIcon?: (iconName: string) => HTMLElement | null
   app?: ObsidianAppLike

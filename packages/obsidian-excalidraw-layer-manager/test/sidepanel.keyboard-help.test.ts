@@ -59,6 +59,28 @@ describe("Given an on-demand native help disclosure", () => {
     }
     expect(panel.textContent).toContain("Delete / Backspace Text:layer.delete!")
   })
+  it("When translated words outgrow a narrow column Then wrap within it without truncating aliases", () => {
+    const doc = new FakeDocument()
+    const longWord = "Ebenenauswahlvorschau".repeat(6)
+    const help = new SidepanelKeyboardHelp("narrow", {
+      title: "Tastenkürzel",
+      feature: () => ({ help: longWord, ariaLabel: longWord }),
+    })
+    const { panel } = help.render(
+      doc as unknown as Document,
+      () => doc.createElement("span") as unknown as HTMLElement,
+    )
+    expect(panel.style).toMatchObject({
+      boxSizing: "border-box",
+      width: "100%",
+      minWidth: "0",
+      overflowWrap: "anywhere",
+      whiteSpace: "pre-line",
+      overflowY: "auto",
+    })
+    expect(panel.textContent).toContain(`Delete / Backspace ${longWord}`)
+    expect(panel.textContent).toContain("Meta+Shift+M")
+  })
   it.each(["Enter", " ", "ArrowDown", "PageDown", "Delete", "g", "Tab"])(
     "When %s is pressed in help Then isolate layer commands without cancelling native defaults",
     (key) => {

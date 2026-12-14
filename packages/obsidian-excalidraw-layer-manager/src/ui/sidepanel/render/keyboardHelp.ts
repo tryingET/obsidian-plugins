@@ -1,29 +1,18 @@
 import {
   type FeatureCopy,
-  type FeatureId,
   type KeyboardFeature,
   keyboardFeatures,
   localShortcut,
   type ShortcutBinding,
 } from "../keyboard/featureRegistry.js"
+import { type KeyboardPairs, keyboardCopy } from "../keyboard/keyboardCopy.js"
 
 export interface KeyboardHelpCopy {
   readonly title: string
+  readonly locale?: string
+  readonly commandCount?: (count: number) => string
   readonly feature: (feature: KeyboardFeature) => FeatureCopy
-  readonly pairs?: Partial<Record<FeatureId, { next: FeatureId; help: string }>>
-}
-
-const english: KeyboardHelpCopy = {
-  title: "Keyboard shortcuts",
-  feature: (feature) => feature.english,
-  pairs: {
-    "focus.previous": { next: "focus.next", help: "focus rows" },
-    "select.previous": { next: "select.next", help: "extend row selection" },
-    "focus.pageUp": { next: "focus.pageDown", help: "page" },
-    "select.pageUp": { next: "select.pageDown", help: "extend page" },
-    "tree.collapseAll": { next: "tree.expandAll", help: "collapse/expand all" },
-    "order.front": { next: "order.back", help: "front/back" },
-  },
+  readonly pairs?: KeyboardPairs
 }
 
 const arrows: Readonly<Record<string, string>> = {
@@ -71,7 +60,8 @@ function shortcutLine(feature: KeyboardFeature, copy: FeatureCopy): string {
 }
 
 function shortcutLines(copy: KeyboardHelpCopy): string[] {
-  const lines: string[] = [copy.title]
+  const count = copy.commandCount?.(keyboardFeatures.length)
+  const lines = [count ? `${copy.title} (${count})` : copy.title]
   for (let index = 0; index < keyboardFeatures.length; index++) {
     const feature = keyboardFeatures[index]
     if (!feature) continue
@@ -107,7 +97,7 @@ export class SidepanelKeyboardHelp {
 
   constructor(
     private readonly id: string,
-    private readonly copy: KeyboardHelpCopy = english,
+    private readonly copy: KeyboardHelpCopy = keyboardCopy("en"),
   ) {}
 
   hasFocus(): boolean {
@@ -157,6 +147,7 @@ export class SidepanelKeyboardHelp {
     button.type = "button"
     button.id = `${this.id}-button`
     button.setAttribute?.("class", "lmx-help-btn")
+    if (this.copy.locale) button.setAttribute("lang", this.copy.locale)
     button.title = this.copy.title
     button.ariaLabel = this.copy.title
     button.ariaExpanded = "false"
@@ -182,6 +173,7 @@ export class SidepanelKeyboardHelp {
 
     const panel = ownerDocument.createElement("div")
     panel.id = `${this.id}-panel`
+    if (this.copy.locale) panel.setAttribute("lang", this.copy.locale)
     panel.role = "region"
     panel.ariaLabel = this.copy.title
     panel.tabIndex = 0
@@ -191,6 +183,8 @@ export class SidepanelKeyboardHelp {
       flexBasis: "100%",
       boxSizing: "border-box",
       width: "100%",
+      minWidth: "0",
+      overflowWrap: "anywhere",
       maxHeight: "min(320px, 45vh)",
       overflowY: "auto",
       padding: "8px 10px",
