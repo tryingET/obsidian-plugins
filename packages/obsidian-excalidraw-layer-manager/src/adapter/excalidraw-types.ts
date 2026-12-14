@@ -4,6 +4,13 @@ export interface RawExcalidrawElement {
   groupIds?: string[]
   frameId?: string | null
   containerId?: string | null
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  angle?: number
+  version?: number
+  versionNonce?: number
   opacity?: number
   locked?: boolean
   isDeleted?: boolean
@@ -16,15 +23,34 @@ export interface ExcalidrawApiLike {
   updateScene?: (scene: { elements: RawExcalidrawElement[] }) => void
   getAppState?: () => Record<string, unknown> | undefined
   getFiles?: () => Record<string, unknown> | undefined
+  getViewportOffsets?: () =>
+    | {
+        readonly top?: number
+        readonly bottom?: number
+        readonly left?: number
+        readonly right?: number
+      }
+    | undefined
   zoomToFit?: (
     elements?: readonly RawExcalidrawElement[],
     maxZoom?: number,
     margin?: number,
   ) => void
+  setViewport?: (
+    opts: {
+      readonly target?: RawExcalidrawElement | readonly RawExcalidrawElement[]
+      readonly fit?: "contain" | "scale-down" | "none"
+      readonly offsets?: { readonly ui?: boolean } | Record<string, number>
+      readonly animation?: boolean | { readonly duration?: number }
+    } | null,
+  ) => void
   scrollToContent?: (
     target?: RawExcalidrawElement | readonly RawExcalidrawElement[],
     opts?: { fitToContent?: boolean; fitToViewport?: boolean; animate?: boolean },
   ) => void
+  onScrollChange?: (
+    callback: (scrollX: number, scrollY: number, zoom: unknown) => void,
+  ) => (() => void) | undefined
   onChange?: (
     callback: (
       elements: readonly RawExcalidrawElement[],

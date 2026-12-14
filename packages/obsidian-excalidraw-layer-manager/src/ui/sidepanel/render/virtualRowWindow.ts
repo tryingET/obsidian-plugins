@@ -138,6 +138,8 @@ export const computeVirtualScrollTopForIndex = (input: {
   readonly treeOffsetTop: number
   readonly rowPitchPx: number
   readonly comfortInsetPx: number
+  readonly topInsetPx?: number
+  readonly bottomInsetPx?: number
 }): number | null => {
   const {
     totalRows,
@@ -158,16 +160,20 @@ export const computeVirtualScrollTopForIndex = (input: {
     return null
   }
 
+  const effectiveTopInset = Math.max(0, input.topInsetPx ?? comfortInsetPx)
+  const effectiveBottomInset = Math.max(0, input.bottomInsetPx ?? comfortInsetPx)
   const rowTop = Math.max(0, treeOffsetTop) + targetIndex * rowPitchPx
   const rowBottom = rowTop + rowPitchPx
-  const viewportTop = currentScrollTop + comfortInsetPx
-  const viewportBottom = currentScrollTop + Math.max(rowPitchPx, viewportHeight - comfortInsetPx)
+  const viewportTop = currentScrollTop + effectiveTopInset
+  const viewportBottom =
+    currentScrollTop +
+    Math.max(effectiveTopInset + rowPitchPx, viewportHeight - effectiveBottomInset)
 
   let nextScrollTop = currentScrollTop
   if (rowTop < viewportTop) {
-    nextScrollTop = rowTop - comfortInsetPx
+    nextScrollTop = rowTop - effectiveTopInset
   } else if (rowBottom > viewportBottom) {
-    nextScrollTop = rowBottom - (viewportHeight - comfortInsetPx)
+    nextScrollTop = rowBottom - (viewportHeight - effectiveBottomInset)
   } else {
     return null
   }

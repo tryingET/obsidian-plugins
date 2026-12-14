@@ -214,6 +214,32 @@ const EXCALIDRAW_LIKE_ICON_DEFINITIONS: Readonly<Record<string, ExcalidrawLikeIc
       },
     ],
   },
+  "list-tree": {
+    paths: [
+      {
+        d: "M4 6h16",
+      },
+      {
+        d: "M8 12h12",
+      },
+      {
+        d: "M12 18h8",
+      },
+      {
+        d: "M4 6v12",
+      },
+    ],
+  },
+  compass: {
+    paths: [
+      {
+        d: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0 -18",
+      },
+      {
+        d: "M8.5 15.5l2 -5l5 -2l-2 5l-5 2z",
+      },
+    ],
+  },
 }
 
 const createFallbackIconSpan = (

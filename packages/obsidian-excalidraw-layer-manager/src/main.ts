@@ -22,14 +22,21 @@ import { LayerManagerController } from "./ui/controller.js"
 import { createExcalidrawSidepanelRenderer } from "./ui/excalidrawSidepanelRenderer.js"
 import {
   ConsoleRenderer,
+  type ExternalCanvasSelectionContext,
   type FocusElementsInDrawingOutcome,
   type LayerManagerRenderer,
+  type PanElementsInDrawingOutcome,
 } from "./ui/renderer.js"
 import {
   clearKeyEventTrace,
   installKeyEventFlightRecorderGlobals,
   isKeyEventDebugEnabled,
 } from "./ui/sidepanel/keyboard/layerManagerKeyboardEventFlightRecorder.js"
+import {
+  isBoundsComfortablyVisible,
+  readSceneViewportRect,
+  resolveElementsBounds,
+} from "./ui/sidepanel/render/sceneViewportGeometry.js"
 import {
   createSidepanelHostContextCoordinator,
   type SidepanelHostPrimarySignal,
@@ -82,6 +89,107 @@ const readSelectedIdsFromAppState = (appState: unknown): ReadonlySet<string> | n
   const selectedById = selectedElementIdsCandidate as Record<string, unknown>
   const ids = Object.keys(selectedById).filter((id) => selectedById[id] === true)
   return new Set(ids)
+}
+
+const readSelectedGroupIdsFromAppState = (appState: unknown): readonly string[] => {
+  if (!appState || typeof appState !== "object") {
+    return []
+  }
+  const candidate = (appState as Record<string, unknown>)["selectedGroupIds"]
+  if (!candidate || typeof candidate !== "object") {
+    return []
+  }
+  const record = candidate as Record<string, unknown>
+  return Object.keys(record).filter((id) => record[id] === true)
+}
+
+const readEditingGroupIdFromAppState = (appState: unknown): string | null => {
+  if (!appState || typeof appState !== "object") {
+    return null
+  }
+  const candidate = (appState as Record<string, unknown>)["editingGroupId"]
+  return typeof candidate === "string" && candidate.length > 0 ? candidate : null
+}
+
+const readIsMarqueeSelectingFromAppState = (appState: unknown): boolean => {
+  if (!appState || typeof appState !== "object") {
+    return false
+  }
+  return Boolean((appState as Record<string, unknown>)["selectionElement"])
+}
+
+const computeRawCameraKey = (appState: unknown): string | null => {
+  if (!appState || typeof appState !== "object") {
+    return null
+  }
+  const record = appState as Record<string, unknown>
+  const scrollX = record["scrollX"]
+  const scrollY = record["scrollY"]
+  const width = record["width"]
+  const height = record["height"]
+  const zoomRaw = record["zoom"]
+  const zoom =
+    typeof zoomRaw === "number"
+      ? zoomRaw
+      : zoomRaw && typeof zoomRaw === "object"
+        ? (zoomRaw as { readonly value?: unknown }).value
+        : undefined
+  if (
+    typeof scrollX !== "number" ||
+    typeof scrollY !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number" ||
+    typeof zoom !== "number"
+  ) {
+    return null
+  }
+  return `${Math.round(scrollX * 10)}|${Math.round(scrollY * 10)}|${Math.round(zoom * 1000)}|${Math.round(width)}|${Math.round(height)}`
+}
+
+const computeCheapRawSceneStamp = (elements: unknown): string | null => {
+  if (!Array.isArray(elements) || elements.length === 0) {
+    return null
+  }
+  const first = elements[0] as { readonly version?: unknown; readonly id?: unknown } | undefined
+  if (!first || typeof first.version !== "number") {
+    return null
+  }
+  let versionSum = 0
+  let nonceSum = 0
+  let deletedCount = 0
+  for (let index = 0; index < elements.length; index += 1) {
+    const el = elements[index] as
+      | {
+          readonly version?: unknown
+          readonly versionNonce?: unknown
+          readonly isDeleted?: unknown
+        }
+      | undefined
+    if (!el || typeof el.version !== "number") {
+      return null
+    }
+    versionSum += el.version
+    if (typeof el.versionNonce === "number") {
+      nonceSum = (nonceSum + el.versionNonce) | 0
+    }
+    if (el.isDeleted === true) {
+      deletedCount += 1
+    }
+  }
+  const last = elements[elements.length - 1] as { readonly id?: unknown } | undefined
+  return `${elements.length}:${deletedCount}:${versionSum}:${nonceSum}:${String(first.id ?? "")}:${String(last?.id ?? "")}`
+}
+
+const haveSameOrderedStrings = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false
+    }
+  }
+  return true
 }
 
 const toSceneChangeUnsubscribe = (value: unknown): (() => void) | null => {
@@ -201,9 +309,18 @@ export const createLayerManagerRuntime = (
     }) ??
     new ConsoleRenderer()
   let sceneChangeUnsubscribe: (() => void) | null = null
+  let scrollChangeUnsubscribe: (() => void) | null = null
   let subscribedSceneChangeApi: unknown = null
   let activeSceneBindingKey = hostContextSnapshot.sceneBinding.sceneKey
   let subscribedSceneBindingKey: string | null = null
+  let lastOnChangeSceneStamp: string | null = null
+  let lastOnChangeCameraKey: string | null = null
+  let lastOnChangeEditingGroupId: string | null = null
+  let lastOnChangeSelectedGroupIds: readonly string[] = []
+  let lastOnChangeMarqueeSelecting = false
+  let externalSelectionChangeSeq = 0
+  let lastRenderedExternalSelectionKey = ""
+  let lastOwnPanTimestampMs = 0
   let lifecycleActor: ReturnType<typeof createRuntimeLifecycleActor> | null = null
   let workspaceRefreshRefs: unknown[] = []
   let workspaceRefreshScheduled = false
@@ -402,6 +519,12 @@ export const createLayerManagerRuntime = (
     if (result.changed || previousBindingKey !== result.snapshot.bindingKey) {
       selectedIdsHintFromOnChange = null
       lastRenderedLiveState = null
+      lastOnChangeSceneStamp = null
+      lastOnChangeCameraKey = null
+      lastOnChangeEditingGroupId = null
+      lastOnChangeSelectedGroupIds = []
+      lastOnChangeMarqueeSelecting = false
+      lastRenderedExternalSelectionKey = ""
     }
     if (hostContextSnapshot.state !== "live") {
       lastRenderedLiveState = null
@@ -456,7 +579,23 @@ export const createLayerManagerRuntime = (
       ),
     )
 
-    controller.setTree(tree, nextSnapshot.version, resolvedSelectedIds, elementStateById)
+    const buildCurrentExternalSelectionContext = (): ExternalCanvasSelectionContext => ({
+      editingGroupId: lastOnChangeEditingGroupId,
+      selectedGroupIds: lastOnChangeSelectedGroupIds,
+      isMarqueeSelecting: lastOnChangeMarqueeSelecting,
+      changeSeq: externalSelectionChangeSeq,
+    })
+
+    const externalContext = buildCurrentExternalSelectionContext()
+    lastRenderedExternalSelectionKey = `${externalContext.editingGroupId ?? ""}|${externalContext.selectedGroupIds.join(",")}|${externalContext.isMarqueeSelecting ? "1" : "0"}`
+
+    controller.setTree(
+      tree,
+      nextSnapshot.version,
+      resolvedSelectedIds,
+      elementStateById,
+      externalContext,
+    )
     lastRenderedLiveState =
       !hostFocusReleased && hostContextSnapshot.state === "live"
         ? {
@@ -478,10 +617,18 @@ export const createLayerManagerRuntime = (
     } catch {
       // no-op: best-effort cleanup only
     }
+    try {
+      scrollChangeUnsubscribe?.()
+    } catch {
+      // no-op: best-effort cleanup only
+    }
 
     sceneChangeUnsubscribe = null
+    scrollChangeUnsubscribe = null
     subscribedSceneChangeApi = null
     subscribedSceneBindingKey = null
+    lastOnChangeSceneStamp = null
+    lastOnChangeCameraKey = null
   }
 
   const clearPendingReadiness = (): void => {
@@ -830,8 +977,41 @@ export const createLayerManagerRuntime = (
     }
 
     const subscriptionGeneration = sceneSubscriptionGeneration
+    const isWithinOwnPanWindow = (): boolean => Date.now() - lastOwnPanTimestampMs < 260
+
+    const onScrollChange = (
+      api as {
+        readonly onScrollChange?: (
+          callback: (scrollX: number, scrollY: number, zoom: unknown) => void,
+        ) => unknown
+      }
+    ).onScrollChange
+    if (typeof onScrollChange === "function") {
+      try {
+        scrollChangeUnsubscribe = toSceneChangeUnsubscribe(
+          onScrollChange.call(api, () => {
+            if (
+              disposed ||
+              subscriptionGeneration !== sceneSubscriptionGeneration ||
+              api !== subscribedSceneChangeApi ||
+              currentSceneBindingKey !== subscribedSceneBindingKey
+            ) {
+              return
+            }
+            renderer.notifyViewportChanged?.({
+              geometryChanged: false,
+              cameraChanged: true,
+              manualCameraInput: !isWithinOwnPanWindow(),
+            })
+          }),
+        )
+      } catch {
+        // no-op: host may omit scroll change subscription
+      }
+    }
+
     try {
-      const unsubscribeCandidate = onChange.call(api, (_elements, appState) => {
+      const unsubscribeCandidate = onChange.call(api, (elements, appState) => {
         if (
           disposed ||
           subscriptionGeneration !== sceneSubscriptionGeneration ||
@@ -839,7 +1019,74 @@ export const createLayerManagerRuntime = (
           currentSceneBindingKey !== subscribedSceneBindingKey
         )
           return
-        selectedIdsHintFromOnChange = readSelectedIdsFromAppState(appState)
+
+        const nextSelectedIds = readSelectedIdsFromAppState(appState)
+        const nextEditingGroupId = readEditingGroupIdFromAppState(appState)
+        const nextSelectedGroupIds = readSelectedGroupIdsFromAppState(appState)
+        const nextMarquee = readIsMarqueeSelectingFromAppState(appState)
+        const nextCameraKey = computeRawCameraKey(appState)
+        const nextSceneStamp = computeCheapRawSceneStamp(elements)
+
+        const previousSelectedIds = selectedIdsHintFromOnChange ?? snapshot.selectedIds
+        const selectionChanged =
+          nextSelectedIds !== null && !areStringSetsEqual(previousSelectedIds, nextSelectedIds)
+        const groupContextChanged =
+          nextEditingGroupId !== lastOnChangeEditingGroupId ||
+          !haveSameOrderedStrings(nextSelectedGroupIds, lastOnChangeSelectedGroupIds) ||
+          nextMarquee !== lastOnChangeMarqueeSelecting
+        const cameraChanged =
+          nextCameraKey !== null &&
+          lastOnChangeCameraKey !== null &&
+          nextCameraKey !== lastOnChangeCameraKey
+        const sceneStampUnchanged =
+          nextSceneStamp !== null &&
+          lastOnChangeSceneStamp !== null &&
+          nextSceneStamp === lastOnChangeSceneStamp
+
+        if (selectionChanged || groupContextChanged) {
+          externalSelectionChangeSeq += 1
+        }
+        selectedIdsHintFromOnChange = nextSelectedIds
+        lastOnChangeEditingGroupId = nextEditingGroupId
+        lastOnChangeSelectedGroupIds = nextSelectedGroupIds
+        lastOnChangeMarqueeSelecting = nextMarquee
+        if (nextCameraKey !== null) {
+          lastOnChangeCameraKey = nextCameraKey
+        }
+        const geometryChanged =
+          nextSceneStamp !== null &&
+          (lastOnChangeSceneStamp === null || nextSceneStamp !== lastOnChangeSceneStamp)
+        if (nextSceneStamp !== null) {
+          lastOnChangeSceneStamp = nextSceneStamp
+        }
+
+        // Camera-only frames (animated pan, drag-pan, zoom) skip full snapshot normalization
+        // while keeping the Board Locator and Follow manual-pan cancellation live via rAF.
+        if (
+          sceneStampUnchanged &&
+          !selectionChanged &&
+          !groupContextChanged &&
+          cameraChanged &&
+          lastRenderedLiveState !== null &&
+          !hostFocusReleased &&
+          hostContextSnapshot.state === "live"
+        ) {
+          renderer.notifyViewportChanged?.({
+            geometryChanged: false,
+            cameraChanged: true,
+            manualCameraInput: !isWithinOwnPanWindow(),
+          })
+          return
+        }
+
+        if (geometryChanged || cameraChanged) {
+          renderer.notifyViewportChanged?.({
+            geometryChanged,
+            cameraChanged,
+            manualCameraInput: cameraChanged && !isWithinOwnPanWindow(),
+          })
+        }
+
         sendLifecycleEvent({ type: "SCENE_CHANGE_NOTICED" })
       })
       sceneChangeUnsubscribe = toSceneChangeUnsubscribe(unsubscribeCandidate)
@@ -857,10 +1104,26 @@ export const createLayerManagerRuntime = (
     hasExplicitRefreshPending = false
 
     reconcileHostContext("manual")
+    let rawSceneStampFromRead: string | null = null
     const nextSnapshot = hostFocusReleased
       ? { ...snapshot, version: snapshot.version + 1, elements: [], selectedIds: new Set<string>() }
-      : readSnapshot(ea)
+      : readSnapshot(ea, (rawElements) => {
+          rawSceneStampFromRead = computeCheapRawSceneStamp(rawElements)
+        })
     reconcileHostContext("manual")
+
+    const seedOnChangePanGate = (): void => {
+      if (rawSceneStampFromRead !== null) {
+        lastOnChangeSceneStamp = rawSceneStampFromRead
+      }
+      if (!hostFocusReleased && hostContextSnapshot.state === "live") {
+        const liveApi = hostContextSnapshot.sceneApi as { getAppState?: () => unknown } | null
+        const liveCameraKey = computeRawCameraKey(liveApi?.getAppState?.())
+        if (liveCameraKey !== null) {
+          lastOnChangeCameraKey = liveCameraKey
+        }
+      }
+    }
 
     const resolvedSelectedIds = resolveSnapshotSelectionIds(nextSnapshot)
     if (
@@ -875,11 +1138,18 @@ export const createLayerManagerRuntime = (
       areStringSetsEqual(lastRenderedLiveState.expandedNodeIds, controller.getExpandedNodeIds()) &&
       areNormalizedElementsEqual(lastRenderedLiveState.elements, nextSnapshot.elements)
     ) {
+      const currentExternalKey = `${lastOnChangeEditingGroupId ?? ""}|${lastOnChangeSelectedGroupIds.join(",")}|${lastOnChangeMarqueeSelecting ? "1" : "0"}`
       if (
         areStringSetsEqual(snapshot.selectedIds, resolvedSelectedIds) &&
+        currentExternalKey === lastRenderedExternalSelectionKey &&
         (renderer.hasMatchingRenderedSelection?.(resolvedSelectedIds) ?? true)
       ) {
+        renderer.notifyViewportChanged?.({
+          geometryChanged: true,
+          cameraChanged: false,
+        })
         subscribeToSceneChanges()
+        seedOnChangePanGate()
         return
       }
 
@@ -889,8 +1159,15 @@ export const createLayerManagerRuntime = (
         version: nextVersion,
         selectedIds: resolvedSelectedIds,
       }
-      controller.setSelection(nextVersion, resolvedSelectedIds)
+      lastRenderedExternalSelectionKey = currentExternalKey
+      controller.setSelection(nextVersion, resolvedSelectedIds, {
+        editingGroupId: lastOnChangeEditingGroupId,
+        selectedGroupIds: lastOnChangeSelectedGroupIds,
+        isMarqueeSelecting: lastOnChangeMarqueeSelecting,
+        changeSeq: externalSelectionChangeSeq,
+      })
       subscribeToSceneChanges()
+      seedOnChangePanGate()
       return
     }
 
@@ -902,6 +1179,7 @@ export const createLayerManagerRuntime = (
       resolvedSelectedIds,
     )
     subscribeToSceneChanges()
+    seedOnChangePanGate()
   }
 
   lifecycleActor = createRuntimeLifecycleActor({
@@ -1176,7 +1454,86 @@ export const createLayerManagerRuntime = (
     return null
   }
 
+  const panElementsInDrawing = (
+    elementIds: readonly string[],
+    options?: { readonly onlyIfOutsideViewport?: boolean; readonly animate?: boolean },
+  ): PanElementsInDrawingOutcome => {
+    if (elementIds.length === 0) {
+      return { ok: false, reason: "emptySelection" }
+    }
+    if (disposed || hostFocusReleased || hostContextSnapshot.state !== "live") {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+    if (!ensureHostViewContextState(ea).ok) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+    if (
+      hostContextSnapshot.hasExplicitTargetViewProperty &&
+      ea.targetView !== hostContextSnapshot.currentTargetView
+    ) {
+      return { ok: false, reason: "hostUnavailable" }
+    }
+
+    const api = ea.getExcalidrawAPI?.()
+    const hasSetViewport = typeof api?.setViewport === "function"
+    const hasScrollToContent = typeof api?.scrollToContent === "function"
+    if (!hasSetViewport && !hasScrollToContent) {
+      return { ok: false, reason: "capabilityMissing" }
+    }
+
+    const appState = api?.getAppState?.()
+    if (appState?.["scrollConstraints"]) {
+      return { ok: false, reason: "viewportInvalid" }
+    }
+    const viewport = readSceneViewportRect(appState, api?.getViewportOffsets?.())
+    if (appState && !viewport) {
+      return { ok: false, reason: "viewportInvalid" }
+    }
+
+    const idSet = new Set(elementIds)
+    const viewElements = ea.getViewElements?.() ?? []
+    const matched = viewElements.filter(
+      (element) => !!element && !element.isDeleted && idSet.has(element.id),
+    )
+    if (matched.length === 0) {
+      return { ok: false, reason: "elementsNotFound" }
+    }
+
+    if (options?.onlyIfOutsideViewport !== false && viewport) {
+      const targetBounds = resolveElementsBounds(matched)
+      if (targetBounds && isBoundsComfortablyVisible(targetBounds, viewport)) {
+        return { ok: true, panned: false, matchedCount: matched.length }
+      }
+    }
+
+    const animate = options?.animate !== false
+    lastOwnPanTimestampMs = Date.now()
+    if (hasSetViewport) {
+      api.setViewport?.({
+        target: matched,
+        fit: "none",
+        offsets: { ui: true },
+        animation: animate ? { duration: 180 } : false,
+      })
+      return { ok: true, panned: true, matchedCount: matched.length }
+    }
+
+    api?.scrollToContent?.(matched, {
+      fitToContent: false,
+      fitToViewport: false,
+      animate,
+    })
+    return { ok: true, panned: true, matchedCount: matched.length }
+  }
+
   controller.setFocusElementsInDrawing(focusElementsInDrawing)
+  controller.setPanElementsInDrawing(panElementsInDrawing)
   if (resolveExcalidrawLibExportToSvg() !== null || typeof ea.createSVG === "function") {
     controller.setExportSelectionPreviewSvg(exportSelectionPreviewSvg)
   }

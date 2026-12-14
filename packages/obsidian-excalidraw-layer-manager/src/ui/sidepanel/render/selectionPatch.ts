@@ -83,7 +83,12 @@ function isToolbarAttached(
     toolbar.moveOutOfGroupButton.parentElement !== toolbar.container ||
     (toolbar.focusInDrawingButton &&
       toolbar.focusInDrawingButton.parentElement !== toolbar.container) ||
-    (toolbar.previewToggleButton && toolbar.previewToggleButton.parentElement !== toolbar.container)
+    (toolbar.previewToggleButton &&
+      toolbar.previewToggleButton.parentElement !== toolbar.container) ||
+    (toolbar.autoRevealToggleButton &&
+      toolbar.autoRevealToggleButton.parentElement !== toolbar.container) ||
+    (toolbar.followCanvasToggleButton &&
+      toolbar.followCanvasToggleButton.parentElement !== toolbar.container)
   ) {
     return false
   }

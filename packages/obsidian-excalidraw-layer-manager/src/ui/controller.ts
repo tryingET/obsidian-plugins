@@ -6,9 +6,11 @@ import { LayerManagerStore } from "../state/store.js"
 import type {
   CreateGroupFromNodeIdsInput,
   ElementVisualState,
+  ExternalCanvasSelectionContext,
   FocusElementsInDrawingOutcome,
   LayerManagerRenderer,
   LayerManagerUiActions,
+  PanElementsInDrawingOutcome,
   RenderViewModel,
   ReorderRelativeToNodeIdsInput,
   ReparentFromNodeIdsInput,
@@ -117,9 +119,16 @@ export class LayerManagerController {
   #latestVersion = 0
   #latestSelectedIds: ReadonlySet<string> = new Set()
   #latestElementStateById: ReadonlyMap<string, ElementVisualState> = new Map()
+  #latestExternalSelectionContext: ExternalCanvasSelectionContext | null = null
   #commandFacade: LayerManagerCommandFacade | null = null
   #focusElementsInDrawing:
     | ((elementIds: readonly string[]) => FocusElementsInDrawingOutcome)
+    | null = null
+  #panElementsInDrawing:
+    | ((
+        elementIds: readonly string[],
+        options?: { readonly onlyIfOutsideViewport?: boolean; readonly animate?: boolean },
+      ) => PanElementsInDrawingOutcome)
     | null = null
   #exportSelectionPreviewSvg:
     | ((elementIds: readonly string[]) => Promise<SVGElement | null>)
@@ -139,6 +148,10 @@ export class LayerManagerController {
     this.toggleExpanded(nodeId)
   }
 
+  readonly #expandNodesAction = (nodeIds: readonly string[]): void => {
+    this.expandNodes(nodeIds)
+  }
+
   readonly #expandAllAction = (): void => {
     this.expandAll()
   }
@@ -154,6 +167,16 @@ export class LayerManagerController {
       return { ok: false, reason: "capabilityMissing" }
     }
     return this.#focusElementsInDrawing(elementIds)
+  }
+
+  readonly #panElementsInDrawingAction = (
+    elementIds: readonly string[],
+    options?: { readonly onlyIfOutsideViewport?: boolean; readonly animate?: boolean },
+  ): PanElementsInDrawingOutcome => {
+    if (!this.#panElementsInDrawing) {
+      return { ok: false, reason: "capabilityMissing" }
+    }
+    return this.#panElementsInDrawing(elementIds, options)
   }
 
   readonly #exportSelectionPreviewSvgAction = async (
@@ -352,18 +375,27 @@ export class LayerManagerController {
     sceneVersion: number,
     selectedIds: ReadonlySet<string>,
     elementStateById?: ReadonlyMap<string, ElementVisualState>,
+    externalSelectionContext?: ExternalCanvasSelectionContext | null,
   ): void {
     this.#latestTree = tree
     this.#latestNodeById = this.buildNodeIndex(tree)
     this.#latestVersion = sceneVersion
     this.#latestSelectedIds = selectedIds
     this.#latestElementStateById = elementStateById ?? new Map()
+    this.#latestExternalSelectionContext = externalSelectionContext ?? null
     this.render()
   }
 
-  setSelection(sceneVersion: number, selectedIds: ReadonlySet<string>): void {
+  setSelection(
+    sceneVersion: number,
+    selectedIds: ReadonlySet<string>,
+    externalSelectionContext?: ExternalCanvasSelectionContext | null,
+  ): void {
     this.#latestVersion = sceneVersion
     this.#latestSelectedIds = selectedIds
+    if (externalSelectionContext !== undefined) {
+      this.#latestExternalSelectionContext = externalSelectionContext
+    }
     const model = this.buildRenderViewModel()
     if (this.#renderer.renderSelectionUpdate) {
       this.#renderer.renderSelectionUpdate(model)
@@ -376,6 +408,20 @@ export class LayerManagerController {
     handler: ((elementIds: readonly string[]) => FocusElementsInDrawingOutcome) | null,
   ): void {
     this.#focusElementsInDrawing = handler
+    if (this.#commandFacade) {
+      this.#cachedUiActions = this.buildUiActions(this.#commandFacade)
+    }
+  }
+
+  setPanElementsInDrawing(
+    handler:
+      | ((
+          elementIds: readonly string[],
+          options?: { readonly onlyIfOutsideViewport?: boolean; readonly animate?: boolean },
+        ) => PanElementsInDrawingOutcome)
+      | null,
+  ): void {
+    this.#panElementsInDrawing = handler
     if (this.#commandFacade) {
       this.#cachedUiActions = this.buildUiActions(this.#commandFacade)
     }
@@ -401,10 +447,14 @@ export class LayerManagerController {
       beginInteraction: this.#beginInteractionAction,
       endInteraction: this.#endInteractionAction,
       toggleExpanded: this.#toggleExpandedAction,
+      expandNodes: this.#expandNodesAction,
       expandAll: this.#expandAllAction,
       collapseAll: this.#collapseAllAction,
       ...(this.#focusElementsInDrawing
         ? { focusElementsInDrawing: this.#focusElementsInDrawingAction }
+        : {}),
+      ...(this.#panElementsInDrawing
+        ? { panElementsInDrawing: this.#panElementsInDrawingAction }
         : {}),
       ...(this.#exportSelectionPreviewSvg
         ? { exportSelectionPreviewSvg: this.#exportSelectionPreviewSvgAction }
@@ -424,6 +474,27 @@ export class LayerManagerController {
   toggleExpanded(nodeId: string): void {
     this.#suppressNextStoreRender = true
     this.#store.toggleExpanded(nodeId)
+    this.applyCurrentExpandedNodeIdsAndRender()
+  }
+
+  expandNodes(nodeIds: readonly string[]): void {
+    if (nodeIds.length === 0) {
+      return
+    }
+    const current = this.getExpandedNodeIds()
+    let changed = false
+    const next = new Set(current)
+    for (const nodeId of nodeIds) {
+      if (!next.has(nodeId)) {
+        next.add(nodeId)
+        changed = true
+      }
+    }
+    if (!changed) {
+      return
+    }
+    this.#suppressNextStoreRender = true
+    this.#store.setExpandedNodeIds(next)
     this.applyCurrentExpandedNodeIdsAndRender()
   }
 
@@ -618,6 +689,9 @@ export class LayerManagerController {
       selectedIds: this.#latestSelectedIds,
       sceneVersion: this.#latestVersion,
       elementStateById: this.#latestElementStateById,
+      ...(this.#latestExternalSelectionContext
+        ? { externalSelectionContext: this.#latestExternalSelectionContext }
+        : {}),
     }
 
     if (this.#cachedUiActions) {

@@ -37,13 +37,41 @@ export type FocusElementsInDrawingOutcome =
         | "capabilityMissing"
     }
 
+export type PanElementsInDrawingOutcome =
+  | {
+      readonly ok: true
+      readonly panned: boolean
+      readonly matchedCount: number
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | "emptySelection"
+        | "hostUnavailable"
+        | "elementsNotFound"
+        | "capabilityMissing"
+        | "viewportInvalid"
+    }
+
+export interface ExternalCanvasSelectionContext {
+  readonly editingGroupId: string | null
+  readonly selectedGroupIds: readonly string[]
+  readonly isMarqueeSelecting: boolean
+  readonly changeSeq: number
+}
+
 export interface LayerManagerUiActions {
   readonly beginInteraction: () => void
   readonly endInteraction: () => void
   readonly toggleExpanded: (nodeId: string) => void
+  readonly expandNodes?: (nodeIds: readonly string[]) => void
   readonly expandAll?: () => void
   readonly collapseAll?: () => void
   readonly focusElementsInDrawing?: (elementIds: readonly string[]) => FocusElementsInDrawingOutcome
+  readonly panElementsInDrawing?: (
+    elementIds: readonly string[],
+    options?: { readonly onlyIfOutsideViewport?: boolean; readonly animate?: boolean },
+  ) => PanElementsInDrawingOutcome
   readonly exportSelectionPreviewSvg?: (elementIds: readonly string[]) => Promise<SVGElement | null>
   readonly toggleVisibilityNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
   readonly toggleLockNode: (nodeId: string) => Promise<ExecuteIntentOutcome>
@@ -74,6 +102,7 @@ export interface RenderViewModel {
   readonly selectedIds: ReadonlySet<string>
   readonly sceneVersion: number
   readonly elementStateById?: ReadonlyMap<string, ElementVisualState>
+  readonly externalSelectionContext?: ExternalCanvasSelectionContext | null
   readonly actions?: LayerManagerUiActions
 }
 
@@ -81,6 +110,11 @@ export interface LayerManagerRenderer {
   render(model: RenderViewModel): void
   renderSelectionUpdate?(model: RenderViewModel): void
   hasMatchingRenderedSelection?(selectedIds: ReadonlySet<string>): boolean
+  notifyViewportChanged?(info: {
+    readonly geometryChanged: boolean
+    readonly cameraChanged: boolean
+    readonly manualCameraInput?: boolean
+  }): void
   notify?(message: string): void
   dispose?(): void
 }

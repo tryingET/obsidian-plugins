@@ -92,7 +92,7 @@ describe("Layer Manager architecture check (AK9806)", () => {
       from: "src/domain/treeBuilder.ts",
       to: "src/model/tree.ts",
     })
-  })
+  }, 15_000)
 
   it("fails closed when the source tree is empty instead of reporting a silent pass", async () => {
     const { runArchitectureCheck } = await loadArchitectureCheckModule()

@@ -1,7 +1,11 @@
+import type { RawExcalidrawElement } from "../../../adapter/excalidraw-types.js"
 import type { LayerNode } from "../../../model/tree.js"
+import { SidepanelBoardLocator } from "./boardLocator.js"
+import type { ViewportScreenOffsets } from "./sceneViewportGeometry.js"
 
 const MAX_AUTO_PREVIEW_ELEMENTS = 120
 const PREVIEW_DEBOUNCE_MS = 60
+const CURSOR_PREVIEW_DEBOUNCE_MS = 140
 
 export interface SelectionPreviewUpdateInput {
   readonly container: HTMLElement
@@ -9,32 +13,84 @@ export interface SelectionPreviewUpdateInput {
   readonly ownerDocument: Document
   readonly selectedElementIds: readonly string[]
   readonly selectedNodes: readonly LayerNode[]
+  readonly cursorNode?: LayerNode | null
+  readonly breadcrumb?: { readonly shortText: string; readonly fullText: string } | null
   readonly sceneVersion: number
   readonly sceneKey: string
   readonly canFocusInDrawing: boolean
+  readonly followActive?: boolean
+  readonly filterHiddenNotice?: string | null
+  readonly onClearFilter?: () => void
+  readonly onRevealInTree?: () => void
+  readonly boardElements?: readonly RawExcalidrawElement[] | null
+  readonly boardAppState?: Record<string, unknown> | undefined
+  readonly boardViewportOffsets?: ViewportScreenOffsets | null | undefined
   readonly exportSvg: ((elementIds: readonly string[]) => Promise<SVGElement | null>) | null
-  readonly onFocusInDrawing: () => void
+  readonly onFocusInDrawing: (elementIds?: readonly string[]) => void
 }
 
 const buildSelectionSummary = (
   selectedNodes: readonly LayerNode[],
   selectedElementCount: number,
-): { readonly title: string; readonly detail: string } => {
-  if (selectedNodes.length === 1) {
-    const only = selectedNodes[0]
-    if (only) {
-      const kind = only.type === "group" ? "Group" : only.type === "frame" ? "Frame" : "Layer"
-      const countLabel = selectedElementCount === 1 ? "1 item" : `${selectedElementCount} items`
+  cursorNode: LayerNode | null,
+  breadcrumb: { readonly shortText: string; readonly fullText: string } | null,
+): {
+  readonly mode: "selection" | "cursor" | "idle"
+  readonly badgeText: string
+  readonly title: string
+  readonly fullTitle: string
+  readonly detail: string
+} => {
+  if (selectedElementCount > 0) {
+    const badgeText = selectedElementCount === 1 ? "Selected" : `Selected ${selectedElementCount}`
+    if (breadcrumb) {
       return {
-        title: `${kind} · ${only.label}`,
-        detail: countLabel,
+        mode: "selection",
+        badgeText,
+        title: breadcrumb.shortText,
+        fullTitle: breadcrumb.fullText,
+        detail: selectedElementCount === 1 ? "1 item" : `${selectedElementCount} items`,
       }
+    }
+    if (selectedNodes.length === 1 && selectedNodes[0]) {
+      const only = selectedNodes[0]
+      const kind = only.type === "group" ? "Group" : only.type === "frame" ? "Frame" : "Layer"
+      const title = `${kind} · ${only.label}`
+      return {
+        mode: "selection",
+        badgeText,
+        title,
+        fullTitle: title,
+        detail: selectedElementCount === 1 ? "1 item" : `${selectedElementCount} items`,
+      }
+    }
+    return {
+      mode: "selection",
+      badgeText,
+      title: "Selection preview",
+      fullTitle: "Selection preview",
+      detail: selectedElementCount === 1 ? "1 element" : `${selectedElementCount} elements`,
+    }
+  }
+
+  if (cursorNode && cursorNode.elementIds.length > 0) {
+    const title = breadcrumb?.shortText ?? cursorNode.label
+    return {
+      mode: "cursor",
+      badgeText: "Cursor",
+      title,
+      fullTitle: breadcrumb?.fullText ?? cursorNode.label,
+      detail:
+        cursorNode.elementIds.length === 1 ? "1 item" : `${cursorNode.elementIds.length} items`,
     }
   }
 
   return {
-    title: "Selection preview",
-    detail: selectedElementCount === 1 ? "1 element" : `${selectedElementCount} elements`,
+    mode: "idle",
+    badgeText: "Map",
+    title: "Canvas overview",
+    fullTitle: "Canvas overview",
+    detail: "",
   }
 }
 
@@ -70,27 +126,53 @@ const clearChildren = (element: HTMLElement): void => {
 }
 
 /**
- * Ephemeral, on-demand selection/group thumbnail preview card.
- * Never persists thumbnails into drawing JSON or customData; cancels stale async exports.
+ * Pinned orientation strip: ephemeral SVG thumbnail preview + clickable breadcrumb +
+ * lightweight 3-layer SVG Board Locator.
+ * - Never persists thumbnails or writes customData.
+ * - Immediately clears/disables stale preview clicks on target changes.
  */
 export class SidepanelSelectionPreview {
   #enabled = true
+  #locatorEnabled = true
   #card: HTMLDivElement | null = null
-  #titleEl: HTMLSpanElement | null = null
+  #badgeEl: HTMLSpanElement | null = null
+  #titleBtn: HTMLButtonElement | null = null
+  #followChipEl: HTMLSpanElement | null = null
   #detailEl: HTMLSpanElement | null = null
+  #noticeEl: HTMLDivElement | null = null
+  #gridEl: HTMLDivElement | null = null
   #stageEl: HTMLDivElement | null = null
+  readonly #locator = new SidepanelBoardLocator()
   #generation = 0
   #debounceTimer: ReturnType<typeof setTimeout> | null = null
   #lastRenderedKey: string | null = null
-  #latestFocusCallback: (() => void) | null = null
+  #renderedElementIds: readonly string[] = []
+  #exportPending = false
+  #latestFocusCallback: ((elementIds?: readonly string[]) => void) | null = null
+  #latestRevealCallback: (() => void) | null = null
   #latestCanFocus = false
 
   get enabled(): boolean {
     return this.#enabled
   }
 
+  get locatorEnabled(): boolean {
+    return this.#locatorEnabled
+  }
+
   get element(): HTMLDivElement | null {
     return this.#card
+  }
+
+  getStickyHeightPx(): number {
+    if (!this.#card || this.#card.style.display === "none") {
+      return 0
+    }
+    const rect = this.#card.getBoundingClientRect?.()
+    if (rect && Number.isFinite(rect.height) && rect.height > 0) {
+      return rect.height + 6
+    }
+    return 0
   }
 
   toggle(): boolean {
@@ -98,21 +180,102 @@ export class SidepanelSelectionPreview {
     if (!this.#enabled) {
       this.cancelPending()
       this.#lastRenderedKey = null
-      if (this.#card) {
-        this.#card.style.display = "none"
+      this.#renderedElementIds = []
+      this.#exportPending = false
+      if (this.#stageEl) {
+        clearChildren(this.#stageEl)
+        this.#stageEl.style.display = "none"
       }
+      this.updateVisibilityAfterToggle()
     }
     return this.#enabled
   }
 
+  toggleLocator(): boolean {
+    this.#locatorEnabled = !this.#locatorEnabled
+    if (!this.#locatorEnabled) {
+      const locatorEl = this.#locator.element
+      if (locatorEl) {
+        locatorEl.style.display = "none"
+      }
+      this.updateVisibilityAfterToggle()
+    }
+    return this.#locatorEnabled
+  }
+
+  private updateVisibilityAfterToggle(): void {
+    if (!this.#card) return
+    const stageVisible = this.#enabled && this.#stageEl?.style.display !== "none"
+    const locatorVisible =
+      this.#locatorEnabled &&
+      !!this.#locator.element &&
+      this.#locator.element.style.display !== "none"
+    if (!stageVisible && !locatorVisible) {
+      this.#card.style.display = "none"
+    } else if (this.#gridEl) {
+      this.#gridEl.setAttribute?.(
+        "data-lmx-single-tile",
+        stageVisible && locatorVisible ? "false" : "true",
+      )
+    }
+  }
+
+  /** Fast camera-only update for the Board Locator without touching the SVG thumbnail export. */
+  updateLocatorOnly(input: {
+    readonly ownerDocument: Document
+    readonly elements: readonly RawExcalidrawElement[]
+    readonly appState: Record<string, unknown> | undefined
+    readonly viewportOffsets?: ViewportScreenOffsets | null | undefined
+    readonly selectedElementIds: readonly string[]
+    readonly cursorElementIds: readonly string[]
+    readonly canFocusInDrawing: boolean
+    readonly onFocusInDrawing: (elementIds?: readonly string[]) => void
+  }): void {
+    if (!this.#locatorEnabled || !this.#card || this.#card.style.display === "none") {
+      return
+    }
+    const targetIds =
+      input.selectedElementIds.length > 0 ? input.selectedElementIds : input.cursorElementIds
+    this.#locator.update({
+      ownerDocument: input.ownerDocument,
+      elements: input.elements,
+      appState: input.appState,
+      viewportOffsets: input.viewportOffsets,
+      selectedElementIds: input.selectedElementIds,
+      cursorElementIds: input.cursorElementIds,
+      targetElementIdsForClick: targetIds,
+      canClickToNavigate: input.canFocusInDrawing,
+      clickLabel: "Focus highlighted layer on canvas",
+      onNavigateTarget: (ids) => {
+        input.onFocusInDrawing(ids)
+      },
+    })
+  }
+
   sync(input: SelectionPreviewUpdateInput): void {
     this.#latestFocusCallback = input.onFocusInDrawing
+    this.#latestRevealCallback = input.onRevealInTree ?? null
     this.#latestCanFocus = input.canFocusInDrawing
 
     const selectedCount = input.selectedElementIds.length
-    if (!this.#enabled || selectedCount === 0 || !input.exportSvg) {
+    const cursorNode = input.cursorNode ?? null
+    const cursorElementIds = cursorNode?.elementIds ?? []
+    const targetElementIds = selectedCount > 0 ? input.selectedElementIds : cursorElementIds
+    const hasBoardGeometry =
+      Array.isArray(input.boardElements) &&
+      input.boardElements.some(
+        (el) => !!el && !el.isDeleted && typeof el.x === "number" && typeof el.y === "number",
+      )
+
+    const wantThumbnail = this.#enabled && !!input.exportSvg && targetElementIds.length > 0
+    const wantLocator = this.#locatorEnabled && hasBoardGeometry
+    const wantNotice = Boolean(input.filterHiddenNotice)
+
+    if (!wantThumbnail && !wantLocator && !wantNotice) {
       this.cancelPending()
       this.#lastRenderedKey = null
+      this.#renderedElementIds = []
+      this.#exportPending = false
       if (this.#card) {
         this.#card.style.display = "none"
       }
@@ -122,47 +285,154 @@ export class SidepanelSelectionPreview {
     const card = this.ensureCard(input.container, input.insertBeforeNode, input.ownerDocument)
     card.style.display = "flex"
 
-    const { title, detail } = buildSelectionSummary(input.selectedNodes, selectedCount)
-    if (this.#titleEl) {
-      this.#titleEl.textContent = title
+    const summary = buildSelectionSummary(
+      input.selectedNodes,
+      selectedCount,
+      cursorNode,
+      input.breadcrumb ?? null,
+    )
+    if (this.#badgeEl) {
+      this.#badgeEl.textContent = summary.badgeText
+      this.#badgeEl.setAttribute?.(
+        "class",
+        summary.mode === "selection"
+          ? "lmx-preview-badge"
+          : "lmx-preview-badge lmx-preview-badge--cursor",
+      )
+    }
+    if (this.#titleBtn) {
+      this.#titleBtn.textContent = summary.title
+      this.#titleBtn.title = summary.fullTitle
+      this.#titleBtn.disabled = !input.onRevealInTree
+      this.#titleBtn.ariaLabel = input.onRevealInTree
+        ? `Reveal ${summary.fullTitle} in layer tree`
+        : summary.fullTitle
+    }
+    if (this.#followChipEl) {
+      this.#followChipEl.style.display = input.followActive ? "inline-flex" : "none"
     }
     if (this.#detailEl) {
-      this.#detailEl.textContent = input.canFocusInDrawing ? `${detail} · click to focus` : detail
+      this.#detailEl.textContent =
+        summary.detail && input.canFocusInDrawing && wantThumbnail
+          ? `${summary.detail} · click to focus`
+          : summary.detail
     }
 
-    const selectionKey = `${input.sceneKey}|v${input.sceneVersion}|${input.selectedElementIds.join(",")}`
+    this.syncFilterHiddenNotice(
+      input.ownerDocument,
+      input.filterHiddenNotice ?? null,
+      input.onClearFilter,
+    )
+
+    // Sync Board Locator tile (lazy-mount only when enabled and geometry exists)
+    if (wantLocator && input.boardElements) {
+      const locatorEl = this.#locator.ensureButton(input.ownerDocument)
+      if (this.#gridEl && locatorEl.parentElement !== this.#gridEl) {
+        this.#gridEl.appendChild(locatorEl)
+      }
+      locatorEl.style.display = "flex"
+      this.#locator.update({
+        ownerDocument: input.ownerDocument,
+        elements: input.boardElements,
+        appState: input.boardAppState,
+        viewportOffsets: input.boardViewportOffsets,
+        selectedElementIds: input.selectedElementIds,
+        cursorElementIds,
+        targetElementIdsForClick: targetElementIds,
+        canClickToNavigate: input.canFocusInDrawing,
+        clickLabel:
+          selectedCount > 0
+            ? `Focus ${summary.fullTitle} in drawing`
+            : `Focus cursor ${summary.fullTitle} in drawing`,
+        onNavigateTarget: (ids) => {
+          this.#latestFocusCallback?.(ids)
+        },
+      })
+    } else if (this.#locator.element) {
+      this.#locator.element.style.display = "none"
+    }
+
+    // Sync Thumbnail stage tile
+    if (!wantThumbnail || !input.exportSvg) {
+      this.cancelPending()
+      this.#lastRenderedKey = null
+      this.#renderedElementIds = []
+      this.#exportPending = false
+      if (this.#stageEl) {
+        clearChildren(this.#stageEl)
+        this.#stageEl.style.display = "none"
+      }
+      if (this.#gridEl) {
+        this.#gridEl.setAttribute?.("data-lmx-single-tile", "true")
+      }
+      return
+    }
+
+    if (this.#stageEl) {
+      this.#stageEl.style.display = "flex"
+    }
+    if (this.#gridEl) {
+      this.#gridEl.setAttribute?.("data-lmx-single-tile", wantLocator ? "false" : "true")
+    }
+
+    const selectionKey = `${input.sceneKey}|v${input.sceneVersion}|${summary.mode}|${targetElementIds.join(",")}`
     if (this.#lastRenderedKey === selectionKey) {
       return
     }
+    // Immediately invalidate stale rendered IDs and clear old SVG/prompt BEFORE debounce!
     this.#lastRenderedKey = selectionKey
+    this.#renderedElementIds = []
+    this.#exportPending = true
     this.cancelPending()
+    if (this.#stageEl) {
+      clearChildren(this.#stageEl)
+      this.#stageEl.setAttribute?.("data-lmx-preview-pending", "true")
+    }
 
     const exportSvg = input.exportSvg
-    if (selectedCount > MAX_AUTO_PREVIEW_ELEMENTS) {
-      this.renderLargeSelectionPrompt(input.ownerDocument, selectedCount, () => {
-        this.triggerExport(input.ownerDocument, input.selectedElementIds, exportSvg, selectionKey)
+    const targetIdsCopy = [...targetElementIds]
+
+    if (targetIdsCopy.length > MAX_AUTO_PREVIEW_ELEMENTS) {
+      this.#exportPending = false
+      this.#stageEl?.setAttribute?.("data-lmx-preview-pending", "false")
+      this.renderLargeSelectionPrompt(input.ownerDocument, targetIdsCopy.length, () => {
+        if (this.#lastRenderedKey !== selectionKey) {
+          return
+        }
+        this.#exportPending = true
+        this.#stageEl?.setAttribute?.("data-lmx-preview-pending", "true")
+        this.triggerExport(input.ownerDocument, targetIdsCopy, exportSvg, selectionKey)
       })
       return
     }
 
     const generation = ++this.#generation
+    const delayMs = summary.mode === "cursor" ? CURSOR_PREVIEW_DEBOUNCE_MS : PREVIEW_DEBOUNCE_MS
     this.#debounceTimer = setTimeout(() => {
       this.#debounceTimer = null
       if (generation !== this.#generation) {
         return
       }
-      this.triggerExport(input.ownerDocument, input.selectedElementIds, exportSvg, selectionKey)
-    }, PREVIEW_DEBOUNCE_MS)
+      this.triggerExport(input.ownerDocument, targetIdsCopy, exportSvg, selectionKey)
+    }, delayMs)
   }
 
   reset(): void {
     this.cancelPending()
     this.#lastRenderedKey = null
+    this.#renderedElementIds = []
+    this.#exportPending = false
     this.#latestFocusCallback = null
+    this.#latestRevealCallback = null
+    this.#locator.reset()
     this.#card?.remove()
     this.#card = null
-    this.#titleEl = null
+    this.#badgeEl = null
+    this.#titleBtn = null
+    this.#followChipEl = null
     this.#detailEl = null
+    this.#noticeEl = null
+    this.#gridEl = null
     this.#stageEl = null
   }
 
@@ -175,6 +445,36 @@ export class SidepanelSelectionPreview {
     if (this.#debounceTimer !== null) {
       clearTimeout(this.#debounceTimer)
       this.#debounceTimer = null
+    }
+  }
+
+  private syncFilterHiddenNotice(
+    ownerDocument: Document,
+    message: string | null,
+    onClearFilter?: () => void,
+  ): void {
+    if (!this.#noticeEl) return
+    if (!message) {
+      this.#noticeEl.style.display = "none"
+      clearChildren(this.#noticeEl)
+      return
+    }
+    this.#noticeEl.style.display = "flex"
+    clearChildren(this.#noticeEl)
+    const label = ownerDocument.createElement("span")
+    label.textContent = message
+    this.#noticeEl.appendChild(label)
+    if (onClearFilter) {
+      const clearBtn = ownerDocument.createElement("button")
+      clearBtn.type = "button"
+      clearBtn.setAttribute?.("class", "lmx-btn")
+      clearBtn.textContent = "Clear filter"
+      clearBtn.addEventListener("click", (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onClearFilter()
+      })
+      this.#noticeEl.appendChild(clearBtn)
     }
   }
 
@@ -210,23 +510,55 @@ export class SidepanelSelectionPreview {
     const header = ownerDocument.createElement("div")
     header.setAttribute?.("class", "lmx-preview-header")
 
-    const titleEl = ownerDocument.createElement("span")
-    titleEl.setAttribute?.("class", "lmx-preview-title")
-    header.appendChild(titleEl)
+    const headerLeft = ownerDocument.createElement("div")
+    headerLeft.setAttribute?.("class", "lmx-preview-header-left")
+
+    const badgeEl = ownerDocument.createElement("span")
+    badgeEl.setAttribute?.("class", "lmx-preview-badge")
+    headerLeft.appendChild(badgeEl)
+
+    const titleBtn = ownerDocument.createElement("button")
+    titleBtn.type = "button"
+    titleBtn.setAttribute?.("class", "lmx-preview-title")
+    titleBtn.addEventListener("click", (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      this.#latestRevealCallback?.()
+    })
+    headerLeft.appendChild(titleBtn)
+
+    const followChipEl = ownerDocument.createElement("span")
+    followChipEl.setAttribute?.("class", "lmx-preview-follow-chip")
+    followChipEl.textContent = "Follow"
+    followChipEl.style.display = "none"
+    headerLeft.appendChild(followChipEl)
+
+    header.appendChild(headerLeft)
 
     const detailEl = ownerDocument.createElement("span")
+    detailEl.setAttribute?.("class", "lmx-preview-detail")
     header.appendChild(detailEl)
     card.appendChild(header)
+
+    const noticeEl = ownerDocument.createElement("div")
+    noticeEl.setAttribute?.("class", "lmx-preview-notice")
+    noticeEl.style.display = "none"
+    card.appendChild(noticeEl)
+
+    const gridEl = ownerDocument.createElement("div")
+    gridEl.setAttribute?.("class", "lmx-preview-grid")
 
     const stage = ownerDocument.createElement("div")
     stage.setAttribute?.("class", "lmx-preview-stage")
     stage.addEventListener("click", (event) => {
       event.stopPropagation()
-      if (this.#latestCanFocus) {
-        this.#latestFocusCallback?.()
+      // Never fire on a pending/stale preview; always pass exact rendered element IDs.
+      if (this.#latestCanFocus && !this.#exportPending && this.#renderedElementIds.length > 0) {
+        this.#latestFocusCallback?.(this.#renderedElementIds)
       }
     })
-    card.appendChild(stage)
+    gridEl.appendChild(stage)
+    card.appendChild(gridEl)
 
     if (
       insertBeforeNode &&
@@ -239,8 +571,12 @@ export class SidepanelSelectionPreview {
     }
 
     this.#card = card
-    this.#titleEl = titleEl
+    this.#badgeEl = badgeEl
+    this.#titleBtn = titleBtn
+    this.#followChipEl = followChipEl
     this.#detailEl = detailEl
+    this.#noticeEl = noticeEl
+    this.#gridEl = gridEl
     this.#stageEl = stage
     return card
   }
@@ -266,6 +602,7 @@ export class SidepanelSelectionPreview {
     const button = ownerDocument.createElement("button")
     button.type = "button"
     button.setAttribute?.("class", "lmx-btn")
+    button.setAttribute?.("data-lmx-preview-render-btn", "true")
     button.textContent = `Render preview (${count} elements)`
     button.addEventListener("click", (event) => {
       event.preventDefault()
@@ -292,17 +629,24 @@ export class SidepanelSelectionPreview {
         ) {
           return
         }
+        this.#exportPending = false
+        this.#stageEl.setAttribute?.("data-lmx-preview-pending", "false")
         if (!svg) {
+          this.#renderedElementIds = []
           this.renderEmptyMessage(ownerDocument, "Preview unavailable for this selection.")
           return
         }
         clearChildren(this.#stageEl)
         this.#stageEl.appendChild(sanitizePreviewSvg(svg, ownerDocument))
+        this.#renderedElementIds = [...elementIds]
       })
       .catch(() => {
         if (generation !== this.#generation || !this.#stageEl) {
           return
         }
+        this.#exportPending = false
+        this.#renderedElementIds = []
+        this.#stageEl.setAttribute?.("data-lmx-preview-pending", "false")
         this.renderEmptyMessage(ownerDocument, "Preview unavailable.")
       })
   }

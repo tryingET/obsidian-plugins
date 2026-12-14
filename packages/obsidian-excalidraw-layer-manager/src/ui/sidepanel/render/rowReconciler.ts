@@ -21,6 +21,8 @@ export interface RowContentStamp {
   readonly dropHintLabel: string | null
   readonly inlineRenameActive: boolean
   readonly hasActions: boolean
+  readonly coverSelected: boolean
+  readonly containsSelectionCount: number
 }
 
 export interface ReconciledRowEntry<TMeta> {
@@ -62,6 +64,8 @@ export const buildRowContentStamp = (input: {
   readonly dropHintLabel: string | null
   readonly inlineRenameActive: boolean
   readonly hasActions: boolean
+  readonly coverSelected?: boolean
+  readonly containsSelectionCount?: number
 }): RowContentStamp => ({
   nodeType: input.node.type,
   label: input.node.label,
@@ -76,6 +80,8 @@ export const buildRowContentStamp = (input: {
   dropHintLabel: input.dropHintLabel,
   inlineRenameActive: input.inlineRenameActive,
   hasActions: input.hasActions,
+  coverSelected: input.coverSelected === true,
+  containsSelectionCount: input.containsSelectionCount ?? 0,
 })
 
 const areRowContentStampsEqual = (left: RowContentStamp, right: RowContentStamp): boolean => {
@@ -92,7 +98,9 @@ const areRowContentStampsEqual = (left: RowContentStamp, right: RowContentStamp)
     left.dropHintKind === right.dropHintKind &&
     left.dropHintLabel === right.dropHintLabel &&
     left.inlineRenameActive === right.inlineRenameActive &&
-    left.hasActions === right.hasActions
+    left.hasActions === right.hasActions &&
+    left.coverSelected === right.coverSelected &&
+    left.containsSelectionCount === right.containsSelectionCount
   )
 }
 

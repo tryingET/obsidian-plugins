@@ -120,67 +120,263 @@ const SIDEPANEL_STYLESHEET_CSS = `
 }
 
 #lmx-sidepanel-content-root .lmx-preview-card {
+  position: sticky;
+  top: 0;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-top: 2px;
   margin-bottom: 6px;
-  padding: 6px 8px;
+  padding: 5px 7px;
   border-radius: 6px;
-  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.2));
-  background: var(--background-secondary, rgba(120, 120, 120, 0.06));
+  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.24));
+  background: var(--background-primary, #ffffff);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  container-type: inline-size;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-card::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: -9px;
+  height: 8px;
+  background: var(--background-primary, #ffffff);
 }
 
 #lmx-sidepanel-content-root .lmx-preview-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
+  gap: 5px;
+  font-size: 10px;
+  line-height: 1.25;
   color: var(--text-muted, inherit);
+  min-width: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--text-on-accent, #ffffff);
+  background: var(--interactive-accent, #7c3aed);
+}
+
+#lmx-sidepanel-content-root .lmx-preview-badge--cursor {
+  color: var(--text-normal, inherit);
+  background: var(--background-modifier-hover, rgba(120, 120, 120, 0.18));
+  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.3));
+}
+
+#lmx-sidepanel-content-root .lmx-preview-follow-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--interactive-accent, #7c3aed);
+  background: color-mix(in srgb, var(--interactive-accent, #7c3aed) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent, #7c3aed) 40%, transparent);
 }
 
 #lmx-sidepanel-content-root .lmx-preview-title {
   font-weight: 600;
+  font-size: 11px;
   color: var(--text-normal, inherit);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-title:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-title:disabled {
+  cursor: default;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-detail {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-warning, var(--text-muted, inherit));
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--background-secondary, rgba(120, 120, 120, 0.08));
+}
+
+#lmx-sidepanel-content-root .lmx-preview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: stretch;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-grid[data-lmx-single-tile="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (max-width: 215px) {
+  #lmx-sidepanel-content-root .lmx-preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #lmx-sidepanel-content-root .lmx-preview-grid[data-lmx-single-tile="false"] .lmx-preview-stage {
+    display: none !important;
+  }
 }
 
 #lmx-sidepanel-content-root .lmx-preview-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 64px;
-  max-height: 116px;
-  padding: 6px;
+  height: 60px;
+  padding: 4px;
   border-radius: 5px;
-  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.16));
-  background-color: var(--background-primary, transparent);
-  background-image: radial-gradient(var(--background-modifier-border, rgba(120, 120, 120, 0.22)) 0.75px, transparent 0.75px);
+  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.18));
+  background-color: var(--background-secondary, rgba(120, 120, 120, 0.04));
+  background-image: radial-gradient(var(--background-modifier-border, rgba(120, 120, 120, 0.2)) 0.75px, transparent 0.75px);
   background-size: 10px 10px;
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 90ms ease;
+  transition: border-color 90ms ease, opacity 90ms ease;
 }
 
-#lmx-sidepanel-content-root .lmx-preview-stage:hover {
-  border-color: var(--interactive-accent, rgba(120, 120, 120, 0.45));
+#lmx-sidepanel-content-root .lmx-preview-stage[data-lmx-preview-pending="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#lmx-sidepanel-content-root .lmx-preview-stage:hover:not([data-lmx-preview-pending="true"]) {
+  border-color: var(--interactive-accent, rgba(120, 120, 120, 0.5));
 }
 
 #lmx-sidepanel-content-root .lmx-preview-stage svg {
   display: block;
   max-width: 100%;
-  max-height: 104px;
+  max-height: 52px;
   width: auto;
   height: auto;
 }
 
 #lmx-sidepanel-content-root .lmx-preview-empty {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-muted, inherit);
   text-align: center;
-  padding: 6px 4px;
+  padding: 2px 4px;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 60px;
+  width: 100%;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--background-modifier-border, rgba(120, 120, 120, 0.18));
+  background: var(--background-secondary, rgba(120, 120, 120, 0.04));
+  box-shadow: none;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 90ms ease;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-btn:hover:not(:disabled) {
+  border-color: var(--interactive-accent, rgba(120, 120, 120, 0.5));
+}
+
+#lmx-sidepanel-content-root .lmx-locator-btn:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-frames {
+  fill: none;
+  stroke: var(--text-faint, rgba(120, 120, 120, 0.38));
+  stroke-width: 0.8;
+  stroke-dasharray: 2 1.5;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-silhouette {
+  fill: var(--text-muted, rgba(120, 120, 120, 0.35));
+  fill-opacity: 0.42;
+  stroke: none;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-selection {
+  fill: var(--interactive-accent, #7c3aed);
+  fill-opacity: 0.72;
+  stroke: var(--interactive-accent, #7c3aed);
+  stroke-width: 1;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-cursor {
+  fill: none;
+  stroke: var(--text-accent, var(--interactive-accent, #7c3aed));
+  stroke-width: 1.5;
+}
+
+#lmx-sidepanel-content-root .lmx-locator-viewport {
+  fill: color-mix(in srgb, var(--text-normal, #1e1e1e) 6%, transparent);
+  stroke: var(--text-normal, #1e1e1e);
+  stroke-opacity: 0.75;
+  stroke-width: 1.1;
+  stroke-dasharray: 2.5 1.5;
+}
+
+#lmx-sidepanel-content-root .lmx-row[data-lmx-contains-selection="true"] {
+  box-shadow: inset 3px 0 0 var(--interactive-accent, #7c3aed);
+}
+
+#lmx-sidepanel-content-root .lmx-row[data-lmx-cover-selected="true"] {
+  border-color: color-mix(in srgb, var(--interactive-accent, #7c3aed) 55%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent, #7c3aed) 14%, transparent);
+}
+
+#lmx-sidepanel-content-root .lmx-contains-badge {
+  color: var(--interactive-accent, #7c3aed);
+  background: color-mix(in srgb, var(--interactive-accent, #7c3aed) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent, #7c3aed) 35%, transparent);
 }
 
 #lmx-sidepanel-content-root .lmx-tree {
@@ -199,6 +395,7 @@ const SIDEPANEL_STYLESHEET_CSS = `
 #lmx-sidepanel-content-root .lmx-row {
   display: flex;
   align-items: center;
+  min-height: 22px !important;
   padding-top: 1px;
   padding-bottom: 1px;
   border-radius: 4px;
@@ -293,6 +490,7 @@ const SIDEPANEL_STYLESHEET_CSS = `
   #lmx-sidepanel-content-root .lmx-help-btn,
   #lmx-sidepanel-content-root .lmx-filter-input,
   #lmx-sidepanel-content-root .lmx-preview-stage,
+  #lmx-sidepanel-content-root .lmx-locator-btn,
   #lmx-sidepanel-content-root .lmx-row,
   #lmx-sidepanel-content-root .lmx-row-action {
     transition: none !important;

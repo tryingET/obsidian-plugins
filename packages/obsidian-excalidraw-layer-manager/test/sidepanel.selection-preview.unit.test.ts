@@ -250,7 +250,7 @@ describe("SidepanelSelectionPreview unit behavior", () => {
 
     const renderBtn = findElements(
       preview.element as unknown as FakeDomElement,
-      (el) => el.tagName === "BUTTON",
+      (el) => el.tagName === "BUTTON" && el.getAttribute("data-lmx-preview-render-btn") === "true",
     )[0]
     expect(renderBtn?.textContent).toBe("Render preview (121 elements)")
 

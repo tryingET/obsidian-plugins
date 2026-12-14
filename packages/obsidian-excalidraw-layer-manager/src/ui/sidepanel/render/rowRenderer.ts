@@ -38,6 +38,8 @@ interface SidepanelRowRenderInput {
   readonly siblingCount?: number
   readonly selected: boolean
   readonly focused: boolean
+  readonly coverSelected?: boolean
+  readonly containsSelectionCount?: number
   readonly dropHintKind: SidepanelRowDropHintKind | null
   readonly dropHintLabel: string | null
   readonly actions: LayerManagerUiActions | undefined
@@ -277,6 +279,12 @@ export const renderSidepanelRow = (input: SidepanelRowRenderInput): SidepanelRow
   row.setAttribute?.("class", "lmx-row")
   row.setAttribute?.("data-lmx-visibility", input.nodeVisualState.visibility)
   row.setAttribute?.("data-lmx-lock", input.nodeVisualState.lock)
+  if (input.coverSelected) {
+    row.setAttribute?.("data-lmx-cover-selected", "true")
+  }
+  if ((input.containsSelectionCount ?? 0) > 0) {
+    row.setAttribute?.("data-lmx-contains-selection", "true")
+  }
   row.style.display = "flex"
   row.style.position = "relative"
   row.style.gap = "3px"
@@ -480,11 +488,19 @@ const appendMetaBadges = (
   row: HTMLDivElement,
   metaBadges: readonly SidepanelRowBadgeDescriptor[],
 ): HTMLDivElement | null => {
-  if (metaBadges.length === 0) {
+  const containsCount = input.containsSelectionCount ?? 0
+  if (metaBadges.length === 0 && containsCount <= 0) {
     return null
   }
 
   const metaHost = createMetaHost(input.ownerDocument)
+
+  if (containsCount > 0) {
+    const containsBadge = input.ownerDocument.createElement("span")
+    containsBadge.setAttribute?.("class", "lmx-badge lmx-contains-badge")
+    containsBadge.textContent = `${containsCount} inside`
+    metaHost.appendChild(containsBadge)
+  }
 
   for (const badge of metaBadges) {
     metaHost.appendChild(createMetaBadge(input.ownerDocument, badge.text, badge.emphasis))

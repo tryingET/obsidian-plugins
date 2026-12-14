@@ -8,6 +8,8 @@ export interface SidepanelMountedToolbarControls {
   readonly moveOutOfGroupButton: HTMLButtonElement | null
   readonly focusInDrawingButton: HTMLButtonElement | null
   readonly previewToggleButton: HTMLButtonElement | null
+  readonly autoRevealToggleButton: HTMLButtonElement | null
+  readonly followCanvasToggleButton: HTMLButtonElement | null
 }
 
 interface SidepanelToolbarRenderInput {
@@ -20,6 +22,9 @@ interface SidepanelToolbarRenderInput {
   readonly canFocusInDrawing?: boolean
   readonly canPreviewSelection?: boolean
   readonly previewEnabled?: boolean
+  readonly autoRevealEnabled?: boolean
+  readonly canFollowOnCanvas?: boolean
+  readonly followOnCanvasEnabled?: boolean
   readonly canPersistTab: boolean
   readonly didPersistTab: boolean
   readonly canCloseTab: boolean
@@ -44,6 +49,8 @@ interface SidepanelToolbarRenderInput {
   readonly onUngroupLikeSelection: () => Promise<void>
   readonly onFocusSelectionInDrawing?: () => Promise<void>
   readonly onToggleSelectionPreview?: () => Promise<void>
+  readonly onToggleAutoReveal?: () => Promise<void>
+  readonly onToggleFollowOnCanvas?: () => Promise<void>
   readonly onTogglePersistLastMoveAcrossRestarts: (nextPreference: boolean) => Promise<boolean>
   readonly onNotify: (message: string) => void
   readonly onPersistTab: () => boolean
@@ -113,6 +120,8 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
       moveOutOfGroupButton: null,
       focusInDrawingButton: null,
       previewToggleButton: null,
+      autoRevealToggleButton: null,
+      followCanvasToggleButton: null,
     })
     return toolbar
   }
@@ -166,6 +175,38 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
   previewToggleButton.setAttribute?.("aria-pressed", String(input.previewEnabled !== false))
   toolbar.appendChild(previewToggleButton)
 
+  const autoRevealToggleButton = createStyledToolbarIconButton(
+    input,
+    {
+      iconName: "list-tree",
+      fallbackLabel: "◎",
+      title: "Auto-reveal canvas selection",
+    },
+    async () => {
+      await input.onToggleAutoReveal?.()
+    },
+  )
+  autoRevealToggleButton.setAttribute?.("aria-pressed", String(input.autoRevealEnabled !== false))
+  toolbar.appendChild(autoRevealToggleButton)
+
+  const followCanvasToggleButton = createStyledToolbarIconButton(
+    input,
+    {
+      iconName: "compass",
+      fallbackLabel: "⌖",
+      title: "Follow on canvas (Shift+Z)",
+    },
+    async () => {
+      await input.onToggleFollowOnCanvas?.()
+    },
+  )
+  followCanvasToggleButton.disabled = input.canFollowOnCanvas === false
+  followCanvasToggleButton.setAttribute?.(
+    "aria-pressed",
+    String(input.followOnCanvasEnabled === true),
+  )
+  toolbar.appendChild(followCanvasToggleButton)
+
   input.onMountedControls?.({
     container: toolbar,
     hasActions: true,
@@ -174,6 +215,8 @@ export const renderSidepanelToolbar = (input: SidepanelToolbarRenderInput): HTML
     moveOutOfGroupButton,
     focusInDrawingButton,
     previewToggleButton,
+    autoRevealToggleButton,
+    followCanvasToggleButton,
   })
 
   return toolbar

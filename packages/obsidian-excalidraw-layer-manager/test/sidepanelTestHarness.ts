@@ -9,6 +9,7 @@ interface FakeDomEventInit {
   metaKey?: boolean
   altKey?: boolean
   shiftKey?: boolean
+  repeat?: boolean
   clientX?: number
   clientY?: number
 }
@@ -23,6 +24,7 @@ export class FakeDomEvent {
   readonly metaKey: boolean
   readonly altKey: boolean
   readonly shiftKey: boolean
+  readonly repeat: boolean
   readonly clientX: number
   readonly clientY: number
   target: EventTarget | null = null
@@ -39,6 +41,7 @@ export class FakeDomEvent {
     this.metaKey = init.metaKey ?? false
     this.altKey = init.altKey ?? false
     this.shiftKey = init.shiftKey ?? false
+    this.repeat = init.repeat ?? false
     this.clientX = init.clientX ?? 0
     this.clientY = init.clientY ?? 0
   }
@@ -646,6 +649,7 @@ export interface DispatchKeydownOptions {
   metaKey?: boolean
   altKey?: boolean
   shiftKey?: boolean
+  repeat?: boolean
   code?: string
   eventTarget?: FakeDomElement
 }
@@ -680,6 +684,10 @@ const buildKeyboardEventInit = (
 
   if (options.shiftKey !== undefined) {
     init.shiftKey = options.shiftKey
+  }
+
+  if (options.repeat !== undefined) {
+    init.repeat = options.repeat
   }
 
   return init

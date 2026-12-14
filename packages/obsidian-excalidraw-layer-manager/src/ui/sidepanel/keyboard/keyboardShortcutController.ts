@@ -116,6 +116,9 @@ interface SidepanelKeyboardShortcutControllerHost {
   ) => Promise<void>
   focusSelectionInDrawing?: (context: KeyboardShortcutContext) => Promise<void>
   toggleSelectionPreview?: () => void
+  toggleBoardLocator?: () => void
+  toggleFollowOnCanvas?: () => void
+  revealSelectionInTree?: () => void
   focusRowFilterInput?: () => boolean
 
   isTextInputTarget: (target: EventTarget | null) => boolean
@@ -517,7 +520,17 @@ export class SidepanelKeyboardShortcutController {
           this.runKeyboardToggleLock(context),
         )
       case "z":
-        if (event.shiftKey || !this.#host.focusSelectionInDrawing) {
+        if (event.shiftKey) {
+          if (!this.#host.toggleFollowOnCanvas) {
+            return false
+          }
+          if (!event.repeat) {
+            this.claimKeyboardShortcut(event)
+            this.#host.toggleFollowOnCanvas()
+          }
+          return true
+        }
+        if (!this.#host.focusSelectionInDrawing) {
           return false
         }
         return this.runClaimedKeyboardUiAction(
@@ -525,8 +538,23 @@ export class SidepanelKeyboardShortcutController {
           "Focus in drawing failed",
           () => this.#host.focusSelectionInDrawing?.(context) ?? Promise.resolve(),
         )
+      case "s":
+        if (event.shiftKey || !this.#host.revealSelectionInTree) {
+          return false
+        }
+        this.claimKeyboardShortcut(event)
+        this.#host.revealSelectionInTree()
+        return true
       case "p":
-        if (event.shiftKey || !this.#host.toggleSelectionPreview) {
+        if (event.shiftKey) {
+          if (!this.#host.toggleBoardLocator) {
+            return false
+          }
+          this.claimKeyboardShortcut(event)
+          this.#host.toggleBoardLocator()
+          return true
+        }
+        if (!this.#host.toggleSelectionPreview) {
           return false
         }
         this.claimKeyboardShortcut(event)

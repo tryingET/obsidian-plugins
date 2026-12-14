@@ -149,8 +149,12 @@ const readViewSelectedElements = (ea: EaLike): readonly RawExcalidrawElement[] =
 
 let snapshotVersionCounter = 0
 
-export const readSnapshot = (ea: EaLike): SceneSnapshot => {
+export const readSnapshot = (
+  ea: EaLike,
+  onRawElements?: (elements: readonly RawExcalidrawElement[]) => void,
+): SceneSnapshot => {
   const rawElements = readViewElements(ea)
+  onRawElements?.(rawElements)
   const selected = readViewSelectedElements(ea)
 
   snapshotVersionCounter += 1
