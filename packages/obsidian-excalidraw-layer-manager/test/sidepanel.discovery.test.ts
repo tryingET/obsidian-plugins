@@ -8,6 +8,7 @@ import {
   discoveryFor,
   ShortcutDiscovery,
 } from "../src/ui/sidepanel/keyboard/shortcutDiscovery.js"
+import clock from "./fixtures/mastery-clock.json"
 
 const preview = "preview.selection"
 const follow = "canvas.follow"
@@ -245,6 +246,61 @@ describe("private shortcut discovery", () => {
       expect(app.saveLocalStorage).not.toHaveBeenCalled()
     },
   )
+
+  it("pauses all lessons on a corrupt reread without replacing the last good counters", () => {
+    const { policy, app, open, present, day, saved } = fixture()
+    open(preview)
+    for (let i = 0; i < 3; i++) policy.confirmed(follow)
+    const before = policy.inspect().data
+    app.saveLocalStorage.mockClear()
+    present.mockClear()
+    app.loadLocalStorage.mockReturnValueOnce({
+      ...before,
+      features: {
+        ...before.features,
+        [follow]: { ...before.features[follow], state: "dormant", reminders: 1, due_day: 11 },
+      },
+    })
+    day(11)
+    open(locator)
+    // Even if the next read would succeed, normal actions must not resume discovery.
+    policy.confirmed(preview)
+    open(follow)
+    expect(policy.inspect()).toStrictEqual({ status: "error", data: { ...before, off: true } })
+    expect(present).not.toHaveBeenCalled()
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
+    expect(saved()).toStrictEqual(before)
+  })
+
+  it("accepts every scheduled ux.mastery.v1 snapshot unchanged without writing", () => {
+    const counts = { mastered: 0, dormant: 0 }
+    for (const { name, steps } of clock.cases) {
+      let lastReminderDay: number | null = null
+      for (const [index, step] of steps.entries()) {
+        const { hint, ...record } = step.expect
+        if (record.state !== "mastered" && record.state !== "dormant") continue
+        const lastDay = step.input.now_day
+        if (hint === "remind") lastReminderDay = lastDay
+        // The reference feature is history.inspect; use an allowlisted local ID instead.
+        const data = {
+          off: false,
+          releaseIntroductions: true,
+          muted: [],
+          lastDay,
+          shownToday: Number(lastDay === lastReminderDay),
+          features: { [follow]: record },
+        }
+        const { app, policy } = fixture(data)
+        expect(policy.inspect(), `${name}, step ${index + 1}`).toStrictEqual({
+          status: "local",
+          data,
+        })
+        expect(app.saveLocalStorage).not.toHaveBeenCalled()
+        counts[record.state]++
+      }
+    }
+    expect(counts).toEqual({ mastered: 11, dormant: 11 })
+  })
 
   it("round-trips the earliest reminders and a delayed repeat after the counter saturates", () => {
     const { policy, reload, day, open, present } = fixture()

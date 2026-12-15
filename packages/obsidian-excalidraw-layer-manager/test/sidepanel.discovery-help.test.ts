@@ -108,48 +108,55 @@ describe("private discovery in keyboard help", () => {
     if (kind === "remind") {
       for (let i = 0; i < 3; i++) policy.confirmed("canvas.follow")
       expect(saved).toMatchObject({ features: { "canvas.follow": { due_day: 24, reminders: 0 } } })
-      saveLocalStorage.mockClear()
     }
     const { doc, shell, button, slot, help, text, data } = displayFixture(policy)
     const viewport = { offsetTop: 0, offsetLeft: 0, width: 460, height: 700 }
     if (clip === "shell") {
       Object.assign(shell.style, { overflowX: "hidden", overflowY: "hidden" })
-      shell.clientHeight = 65
     } else {
-      // Only the visual viewport shrinks; the layout viewport still fits the whole hint.
-      viewport.height = 123
       Object.assign(doc.defaultView, { visualViewport: viewport })
     }
-    const before = data()
-    day = 24
-    click(button)
-    expect(saveLocalStorage).not.toHaveBeenCalled()
-    expect(data()).toStrictEqual(before)
-    expect(slot).toMatchObject({ hidden: true, textContent: "" })
+    const openings =
+      kind === "remind"
+        ? [
+            { clipped: 24, visible: 30, reminders: 1, due_day: 75 },
+            { clipped: 75, visible: 81, reminders: 2, due_day: 171 },
+            { clipped: 171, visible: 177, reminders: 2, due_day: 267 },
+          ]
+        : [{ clipped: 24, visible: 30, reminders: 0, due_day: null }]
+    for (const { clipped, visible, reminders, due_day } of openings) {
+      saveLocalStorage.mockClear()
+      const before = data()
+      day = clipped
+      if (clip === "shell") shell.clientHeight = 65
+      else viewport.height = 123 // The layout viewport still fits the whole hint.
+      click(button)
+      expect(saveLocalStorage).not.toHaveBeenCalled()
+      expect(data()).toStrictEqual(before)
+      expect(slot).toMatchObject({ hidden: true, textContent: "" })
 
-    day = 30
-    shell.clientHeight = 700
-    viewport.height = 700
-    help.restoreFocus()
-    expect(slot).toMatchObject({ hidden: true })
-    expect(saveLocalStorage).not.toHaveBeenCalled()
-    click(button)
-    click(button)
-    help.restoreFocus()
-    expect(slot).toMatchObject({ hidden: false })
-    expect(slot.textContent).toContain(text(kind))
-    expect(saveLocalStorage).toHaveBeenCalledTimes(1)
-    expect(saved).toStrictEqual(data())
-    expect(saved).toMatchObject({
-      shownToday: 1,
-      lastDay: 30,
-      features: {
-        "canvas.follow":
-          kind === "remind"
-            ? { introductions: 0, reminders: 1, due_day: 75 }
-            : { introductions: 1, reminders: 0, due_day: null },
-      },
-    })
+      day = visible
+      shell.clientHeight = 700
+      viewport.height = 700
+      help.restoreFocus()
+      expect(slot).toMatchObject({ hidden: true })
+      expect(saveLocalStorage).not.toHaveBeenCalled()
+      click(button)
+      click(button)
+      help.restoreFocus()
+      expect(slot).toMatchObject({ hidden: false })
+      expect(slot.textContent).toContain(text(kind))
+      expect(saveLocalStorage).toHaveBeenCalledTimes(1)
+      expect(saved).toStrictEqual(data())
+      expect(saved).toMatchObject({
+        shownToday: 1,
+        lastDay: visible,
+        features: {
+          "canvas.follow": { introductions: kind === "remind" ? 0 : 1, reminders, due_day },
+        },
+      })
+      click(button)
+    }
   })
 
   it("respects the clipping axis and client area, not non-clipping or border boxes", () => {
