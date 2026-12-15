@@ -39,6 +39,45 @@ function fixture(initial: unknown = null) {
   return { app, policy, reload, open, present, day, saved: () => saved }
 }
 
+function expectLocatorOnDueOnly(seed: object, early: number, due: number) {
+  const valid = fixture(seed)
+  valid.day(early)
+  for (let i = 0; i < 3; i++) valid.open()
+  expect(valid.policy.inspect()).toStrictEqual({ status: "local", data: seed })
+  expect(valid.present).not.toHaveBeenCalled()
+  expect(valid.app.saveLocalStorage).not.toHaveBeenCalled()
+  valid.day(due)
+  for (let i = 0; i < 3; i++) valid.open()
+  expect(valid.present.mock.calls.map(([hint]) => hint.feature.id)).toEqual([locator])
+  expect(valid.app.saveLocalStorage).toHaveBeenCalledOnce()
+  expect(valid.reload().inspect()).toMatchObject({
+    status: "local",
+    data: { lastDay: due, shownToday: 1, features: { [locator]: dormant(2, due + 90) } },
+  })
+}
+
+function expectPausedUntilReset(corrupt: object, probeDay: number) {
+  for (const input of [corrupt, { ...corrupt, off: true, muted: [] }]) {
+    const { day, policy, app, open, present, saved } = fixture(input)
+    day(probeDay)
+    for (let i = 0; i < 3; i++) open()
+    policy.confirmed(locator)
+    policy.configure({ off: false, releaseIntroductions: false })
+    policy.mute(follow, false)
+    expect(policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
+    expect(present).not.toHaveBeenCalled()
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
+    expect(saved()).toStrictEqual(input)
+    policy.reset()
+    expect(app.saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+      "layer-manager:shortcut-discovery:v1",
+      null,
+    )
+    expect(saved()).toBeNull()
+    expect(policy.inspect()).toMatchObject({ status: "local", data: { off: false } })
+  }
+}
+
 describe("private shortcut discovery", () => {
   it("needs no host imports, network, sync or storage outside the single vault-local key", async () => {
     const base = "src/ui/sidepanel/keyboard/"
@@ -347,46 +386,106 @@ describe("private shortcut discovery", () => {
         shownToday: mixed ? 2 : 1,
         features: { [preview]: pair, [locator]: target, [follow]: pair },
       }
-      const valid = fixture(seed)
-      valid.day(probeDay)
-      for (let i = 0; i < 3; i++) valid.open()
-      expect(valid.policy.inspect()).toStrictEqual({ status: "local", data: seed })
-      expect(valid.present).not.toHaveBeenCalled()
-      expect(valid.app.saveLocalStorage).not.toHaveBeenCalled()
-      valid.day(target.due_day)
-      for (let i = 0; i < 3; i++) valid.open()
-      expect(valid.present.mock.calls.map(([hint]) => hint.feature.id)).toEqual([locator])
-      expect(valid.app.saveLocalStorage).toHaveBeenCalledOnce()
-      expect(valid.reload().inspect()).toMatchObject({
-        status: "local",
-        data: { features: { [locator]: { reminders: 2, due_day: target.due_day + 90 } } },
-      })
+      expectLocatorOnDueOnly(seed, probeDay, target.due_day)
 
       const corrupt = {
         ...seed,
         features: { ...seed.features, [locator]: { ...target, due_day: badDue } },
       }
-      for (const input of [corrupt, { ...corrupt, off: true, muted: [] }]) {
-        const { day, policy, app, open, present, saved } = fixture(input)
-        day(probeDay)
-        for (let i = 0; i < 3; i++) open()
-        policy.confirmed(locator)
-        policy.configure({ off: false, releaseIntroductions: false })
-        policy.mute(follow, false)
-        expect(policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
-        expect(present).not.toHaveBeenCalled()
-        expect(app.saveLocalStorage).not.toHaveBeenCalled()
-        expect(saved()).toStrictEqual(input)
-        policy.reset()
-        expect(app.saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
-          "layer-manager:shortcut-discovery:v1",
-          null,
-        )
-        expect(saved()).toBeNull()
-        expect(policy.inspect()).toMatchObject({ status: "local", data: { off: false } })
-      }
+      expectPausedUntilReset(corrupt, probeDay)
     },
   )
+
+  it.each([1, 2])("accepts the earned day-25 count %i but rejects the surplus", (count) => {
+    const source = fixture()
+    for (let i = 0; i < 3; i++) {
+      for (const id of [follow, locator, preview] as const) source.policy.confirmed(id)
+    }
+    source.day(24)
+    source.open(follow)
+    if (count === 1) {
+      source.policy.mute(preview, true)
+      source.reload().open(() => true, source.present) // Locator a day earlier.
+      source.policy.mute(preview, false)
+    }
+    source.day(25)
+    for (let i = 0; i < 3; i++) source.open()
+    source.policy.mute(preview, true)
+    source.policy.mute(follow, true)
+    const due = count === 1 ? 69 : 70
+    const seed = {
+      off: false,
+      releaseIntroductions: true,
+      muted: [preview, follow],
+      lastDay: 25,
+      shownToday: count,
+      features: { [preview]: dormant(1, 70), [locator]: dormant(1, due), [follow]: dormant(1, 69) },
+    }
+    expect(source.saved()).toStrictEqual(seed)
+    expectLocatorOnDueOnly(seed, due - 1, due)
+
+    // Both one-field edits yield H7's same impossible split: only Preview spent on day 25.
+    const surplus =
+      count === 1
+        ? { ...seed, shownToday: 2 }
+        : { ...seed, features: { ...seed.features, [locator]: dormant(1, 69) } }
+    expectPausedUntilReset(surplus, 69)
+  })
+
+  it("allows two introductions before same-day mastery but not after an earlier success", () => {
+    const { policy, open, day, reload } = fixture()
+    day(25)
+    open(preview)
+    open(preview)
+    for (let i = 0; i < 3; i++) policy.confirmed(preview)
+    expect(reload().inspect()).toMatchObject({
+      status: "local",
+      data: { shownToday: 2, features: { [preview]: { state: "mastered", introductions: 2 } } },
+    })
+    day(26)
+    policy.confirmed(locator)
+    const next = reload().inspect().data
+    expect(next.shownToday).toBe(0)
+    expect(fixture({ ...next, shownToday: 1 }).policy.inspect().status).toBe("error")
+  })
+
+  it("can only erase a reminder from day 14 onwards, even with no introductions", () => {
+    const { policy, day, reload, open } = fixture()
+    day(0)
+    for (let i = 0; i < 3; i++) policy.confirmed(follow)
+    day(14)
+    open(follow)
+    policy.confirmed(follow)
+    const valid = reload().inspect().data
+    expect(valid).toMatchObject({ shownToday: 1, features: { [follow]: { due_day: 28 } } })
+    const earlier = { ...valid.features[follow], last_success_day: 13, due_day: 27 }
+    const corrupt = { ...valid, lastDay: 13, features: { [follow]: earlier } }
+    expect(fixture(corrupt).policy.inspect().status).toBe("error")
+  })
+
+  it("can erase one reminder per lesson, not both a reminder and an introduction", () => {
+    const { policy, open, day, reload } = fixture()
+    open(follow)
+    for (let i = 0; i < 3; i++) {
+      policy.confirmed(follow)
+      policy.confirmed(preview)
+    }
+    day(24)
+    open(follow)
+    policy.confirmed(follow)
+    const one = reload().inspect().data
+    expect(one).toMatchObject({ shownToday: 1, features: { [follow]: { introductions: 1 } } })
+    expect(fixture({ ...one, shownToday: 2 }).policy.inspect().status).toBe("error")
+    open(preview)
+    policy.confirmed(preview)
+    expect(reload().inspect()).toMatchObject({
+      status: "local",
+      data: {
+        shownToday: 2,
+        features: { [follow]: { reminders: 0 }, [preview]: { reminders: 0 } },
+      },
+    })
+  })
 
   it("can split earlier displays across days 24 and 25 without refunding the day-70 cap", () => {
     const seed = {
@@ -457,8 +556,10 @@ describe("private shortcut discovery", () => {
         },
         { record: dormant(2, 160, 11), paths: [[25, 70]] },
       ]
+      // Every lesson is dormant, so none can hide a day-70 charge.
       const fits = (days: number[]) =>
-        days.every((d) => days.filter((day) => day === d).length <= (d === 70 ? shownToday : 2))
+        days.filter((day) => day === 70).length === shownToday &&
+        days.every((d) => days.filter((day) => day === d).length <= 2)
       for (const a of choices) {
         for (const b of choices) {
           for (const c of choices) {

@@ -9,6 +9,7 @@ export const discoveryIds = [
 ] as const satisfies readonly FeatureId[]
 export type DiscoveryId = (typeof discoveryIds)[number]
 export const dailyLimit = 2
+const firstReminderDelay = 14
 const key = "layer-manager:shortcut-discovery:v1"
 
 /** Complete allowlist. No event, session, user, drawing, query, binding or free text. */
@@ -43,8 +44,17 @@ interface DisplayWindow {
   latest: number
 }
 
+// Only these v1 lessons spend slots. A missing lesson has never displayed a hint.
+function possibleOtherCharges(record: MasteryRecord, lastDay: number): number {
+  // Introductions stop at the first success. They could all precede success on this day.
+  if (record.last_success_day !== null && record.last_success_day !== lastDay) return 0
+  // Mastery on this day may instead have erased one reminder (earliest mastery: day 0).
+  // A lesson cannot both introduce and remind on the same day.
+  const erased = record.state === "mastered" && lastDay >= firstReminderDelay
+  return Math.max(record.introductions, erased ? 1 : 0)
+}
+
 function displaysFit(displays: DisplayWindow[], lastDay: number, shownToday: number): boolean {
-  // Only an upper bound: introductions and reminders erased by success also spend slots.
   const used = new Map([[lastDay, dailyLimit - shownToday]])
   // Earliest deadline first. Taking the first free slot is safe: a later-deadline
   // display using that slot could swap into any later slot we could have used.
@@ -90,7 +100,7 @@ function readProgress(
     return { state, introductions, practices, last_success_day, reminders, due_day }
   }
   if (practices !== 3 || !integer(due_day, day + 90)) return null
-  const firstDue = last_success_day + 14
+  const firstDue = last_success_day + firstReminderDelay
   if (state === "mastered" && reminders === 0 && due_day === firstDue) {
     return { state, introductions, practices, last_success_day, reminders, due_day }
   }
@@ -127,14 +137,21 @@ function decode(value: unknown): DiscoveryData | null {
   if (ids.length !== muted.length) return null
   const features: Partial<Record<DiscoveryId, MasteryRecord>> = {}
   const displays: DisplayWindow[] = []
+  let otherCharges = 0
   for (const id of discoveryIds) {
     if (!Object.hasOwn(records, id)) continue
     if (lastDay === null) return null
     const progress = readProgress(records[id], lastDay, displays)
     if (!progress) return null
     features[id] = progress
+    otherCharges += possibleOtherCharges(progress, lastDay)
   }
-  if (lastDay !== null && !displaysFit(displays, lastDay, shownToday)) return null
+  if (lastDay !== null) {
+    // Only the latest reminder can reach lastDay; earlier windows end at least 45 days before it.
+    const remindersToday = displays.filter(({ latest }) => latest === lastDay).length
+    if (shownToday > remindersToday + otherCharges) return null
+    if (!displaysFit(displays, lastDay, shownToday)) return null
+  }
   return { off, releaseIntroductions, muted: ids, lastDay, shownToday, features }
 }
 

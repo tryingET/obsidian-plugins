@@ -455,7 +455,12 @@ describe("private discovery in keyboard help", () => {
     },
   )
 
-  it.each([25, 69])("pauses on day %i if three unmuted reminders require day 24", (today) => {
+  it.each([
+    { today: 25, surplus: false },
+    { today: 69, surplus: false },
+    { today: 25, surplus: true },
+    { today: 69, surplus: true },
+  ])("pauses on day $today for an impossible split (surplus=$surplus)", ({ today, surplus }) => {
     const record = {
       state: "dormant",
       introductions: 0,
@@ -467,10 +472,14 @@ describe("private discovery in keyboard help", () => {
     const seed = {
       off: false,
       releaseIntroductions: true,
-      muted: [],
+      muted: surplus ? ["preview.selection", "canvas.follow"] : [],
       lastDay: 25,
-      shownToday: 1,
-      features: { "preview.selection": record, "preview.locator": record, "canvas.follow": record },
+      shownToday: surplus ? 2 : 1,
+      features: {
+        "preview.selection": surplus ? { ...record, due_day: 70 } : record,
+        "preview.locator": record,
+        "canvas.follow": record,
+      },
     }
     let saved: unknown = seed
     const saveLocalStorage = vi.fn((_key: string, value: unknown) => {
