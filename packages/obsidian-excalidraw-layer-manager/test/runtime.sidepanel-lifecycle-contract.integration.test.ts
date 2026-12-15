@@ -11,6 +11,8 @@ import { createLayerManagerRuntime } from "../src/main.js"
 import {
   FakeDocument,
   type FakeDomElement,
+  FakeDomEvent,
+  findButtonByTitle,
   flattenElements,
   flushAsync,
 } from "./sidepanelTestHarness.js"
@@ -927,6 +929,119 @@ describe("runtime sidepanel lifecycle contract", () => {
     expect(fixture.unsubscribe).toHaveBeenCalledTimes(2)
   })
 
+  function adoptShell({ contentEl, tab }: RuntimeFixture, destination: FakeDocument) {
+    // Adoption clears focus in the source document but retains nodes and listeners.
+    const source = contentEl.ownerDocument
+    if (contentEl.contains(source.activeElement)) source.activeElement = null
+    for (const element of flattenElements(contentEl))
+      Reflect.set(element, "ownerDocument", destination)
+    tab.onWindowMigrated?.({ document: destination } as unknown as Window)
+  }
+
+  it("keeps an open practice local and keyboard-operable across round-trip document adoption", async () => {
+    const fixture = makeRuntimeFixture(fakeDocument)
+    const { ea, contentEl } = fixture
+    const api = ea.getExcalidrawAPI?.()
+    if (!api || !ea.app) throw new Error("Missing host")
+    ea.obsidian = { getLanguage: () => "de" }
+    ea.selectElementsInView = vi.fn()
+    ea.viewZoomToElements = vi.fn()
+    ea.createSVG = vi.fn()
+    api.setViewport = vi.fn()
+    api.scrollToContent = vi.fn()
+    ea.app.loadLocalStorage = vi.fn(() => null)
+    ea.app.saveLocalStorage = vi.fn()
+    const runtime = createLayerManagerRuntime(ea)
+    try {
+      await flushAsync(10)
+      const trigger = findButtonByTitle(contentEl, "Tastenkürzel")
+      if (!trigger) throw new Error("Missing help button")
+      trigger.click()
+      const pad = flattenElements(contentEl).find((el) => el.getAttribute("class") === "lmx-sample")
+      if (!pad?.parentElement) throw new Error("Missing practice pad")
+      Object.assign(pad, { nodeType: 1 })
+      const lesson = Object.assign(pad.parentElement, { open: true })
+      const sampleFocus = () =>
+        flattenElements(pad).find((el) => el.getAttribute("data-focus") === "true")?.textContent
+      const liveModes = () =>
+        ["Toggle selection preview", "Follow on canvas (Shift+Z)"].map((title) => {
+          const button = findButtonByTitle(contentEl, title)
+          expect(button?.disabled, title).toBe(false)
+          return button?.getAttribute("aria-pressed")
+        })
+      const initialModes = liveModes()
+      for (const mode of initialModes) expect(["true", "false"]).toContain(mode)
+      expect(ea.app.loadLocalStorage).toHaveBeenCalledWith("layer-manager:shortcut-discovery:v1")
+
+      const press = (key: string, shiftKey = false) => {
+        // Fake DOM has no propagation: run document capture, then target and bubble.
+        const event = Object.assign(new FakeDomEvent("keydown", { key, shiftKey }), {
+          target: pad as unknown as EventTarget,
+          isTrusted: true,
+        })
+        pad.ownerDocument.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(event.propagationStopped).toBe(false)
+        let node: FakeDomElement | null = pad
+        while (node && !event.propagationStopped) {
+          node.dispatchEvent(event)
+          node = node.parentElement
+        }
+        expect(event.propagationStopped).toBe(true)
+        return event.defaultPrevented
+      }
+      const migrate = async (destination: FakeDocument, layer: string) => {
+        adoptShell(fixture, destination)
+        runtime.refresh()
+        await flushAsync(10)
+        expect(contentEl.contains(pad)).toBe(true)
+        expect(pad.ownerDocument).toBe(destination)
+        expect(lesson.open).toBe(true)
+        expect(trigger).toMatchObject({ ariaExpanded: "true" })
+        expect(sampleFocus()).toBe(layer)
+        trigger.focus()
+        expect(press("ArrowUp")).toBe(false)
+        expect(sampleFocus()).toBe(layer)
+        pad.focus()
+        expect(destination.activeElement).toBe(pad)
+      }
+
+      pad.focus()
+      expect(sampleFocus()).toBe("A")
+      expect(press("ArrowDown")).toBe(true)
+      await migrate(new FakeDocument(), "B")
+      expect({ consumed: press("ArrowDown"), layer: sampleFocus() }).toEqual({
+        consumed: true,
+        layer: "C",
+      })
+      // Return to B to select it and complete the lesson across both documents.
+      for (const key of ["ArrowUp", " ", "p", "P", "ArrowDown", "z", "Z"])
+        expect(press(key, key === "P" || key === "Z"), key).toBe(true)
+      expect(sampleFocus()).toBe("C")
+      expect(liveModes()).toEqual(initialModes)
+      await migrate(fakeDocument, "C")
+      expect(press("ArrowUp")).toBe(true)
+      expect(sampleFocus()).toBe("B")
+      expect(
+        flattenElements(pad).some((el) => el.textContent?.startsWith("Übung abgeschlossen")),
+      ).toBe(true)
+      expect(press("Escape")).toBe(true)
+      await flushAsync(10)
+      expect(trigger).toMatchObject({ ariaExpanded: "false" })
+      expect(fakeDocument.activeElement).toBe(trigger)
+      expect(liveModes()).toEqual(initialModes)
+      expect(api.updateScene).not.toHaveBeenCalled()
+      expect(ea.selectElementsInView).not.toHaveBeenCalled()
+      expect(ea.viewZoomToElements).not.toHaveBeenCalled()
+      expect(ea.createSVG).not.toHaveBeenCalled()
+      expect(api.setViewport).not.toHaveBeenCalled()
+      expect(api.scrollToContent).not.toHaveBeenCalled()
+      expect(ea.app.saveLocalStorage).not.toHaveBeenCalled()
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it("releases document listeners on migration and releases the new document on close", async () => {
     const oldRemove = vi.spyOn(fakeDocument, "removeEventListener")
     const fixture = makeRuntimeFixture(fakeDocument)
@@ -936,11 +1051,7 @@ describe("runtime sidepanel lifecycle contract", () => {
       const newDocument = new FakeDocument()
       const newAdd = vi.spyOn(newDocument, "addEventListener")
       const newRemove = vi.spyOn(newDocument, "removeEventListener")
-      // Obsidian adopts the existing DOM before sending onWindowMigrated.
-      for (const element of flattenElements(fixture.contentEl))
-        Reflect.set(element, "ownerDocument", newDocument)
-      const win = { document: newDocument } as unknown as Window
-      fixture.tab.onWindowMigrated?.(win)
+      adoptShell(fixture, newDocument)
       await flushAsync(10)
       expect(oldRemove.mock.calls.some(([name]) => name === "keydown")).toBe(true)
       expect(newAdd.mock.calls.some(([name]) => name === "keydown")).toBe(true)

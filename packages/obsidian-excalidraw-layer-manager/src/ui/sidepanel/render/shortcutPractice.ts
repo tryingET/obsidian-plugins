@@ -135,8 +135,9 @@ export function renderShortcutPractice(
   }
 
   const keydown = (event: KeyboardEvent) => {
+    // Window migration can adopt this pad without recreating its listener.
     if (
-      doc.activeElement !== pad ||
+      pad.ownerDocument.activeElement !== pad ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229
