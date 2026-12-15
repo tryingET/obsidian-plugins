@@ -405,6 +405,53 @@ describe("private discovery in keyboard help", () => {
     },
   )
 
+  it.each([25, 69])("pauses on day %i if three unmuted reminders require day 24", (today) => {
+    const record = {
+      state: "dormant",
+      introductions: 0,
+      practices: 3,
+      last_success_day: 10,
+      reminders: 1,
+      due_day: 69,
+    }
+    const seed = {
+      off: false,
+      releaseIntroductions: true,
+      muted: [],
+      lastDay: 25,
+      shownToday: 1,
+      features: { "preview.selection": record, "preview.locator": record, "canvas.follow": record },
+    }
+    let saved: unknown = seed
+    const saveLocalStorage = vi.fn((_key: string, value: unknown) => {
+      saved = structuredClone(value)
+    })
+    const store = new DiscoveryStore({
+      loadLocalStorage: () => structuredClone(saved),
+      saveLocalStorage,
+    })
+    const ui = displayFixture(new ShortcutDiscovery(store, () => today))
+    ui.available.mockReturnValue(true)
+    for (let i = 0; i < 3; i++) {
+      click(ui.button)
+      expect(ui.slot).toMatchObject({ hidden: true, textContent: "" })
+      click(ui.button)
+    }
+    expect(ui.data().off).toBe(true)
+    expect(ui.find((el) => el.textContent === ui.text("error"))).toBeDefined()
+    expect(ui.find((el) => el.type === "checkbox")).toMatchObject({ checked: true, disabled: true })
+    ui.reset.click()
+    expect(saveLocalStorage).not.toHaveBeenCalled()
+    expect(saved).toStrictEqual(seed)
+    click(ui.reset)
+    expect(saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+      "layer-manager:shortcut-discovery:v1",
+      null,
+    )
+    expect(saved).toBeNull()
+    expect(ui.data()).toMatchObject({ off: false, shownToday: 0, features: {} })
+  })
+
   it("retains the pause and cap through storage loss and reports a failed reset until a trusted retry", () => {
     let saved: unknown = null
     const loadLocalStorage = () => saved

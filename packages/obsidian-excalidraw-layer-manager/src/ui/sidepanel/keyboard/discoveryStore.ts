@@ -38,10 +38,34 @@ function integer(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max
 }
 
+interface DisplayWindow {
+  earliest: number
+  latest: number
+}
+
+function displaysFit(displays: DisplayWindow[], lastDay: number, shownToday: number): boolean {
+  // Only an upper bound: introductions and reminders erased by success also spend slots.
+  const used = new Map([[lastDay, dailyLimit - shownToday]])
+  // Earliest deadline first. Taking the first free slot is safe: a later-deadline
+  // display using that slot could swap into any later slot we could have used.
+  displays.sort((a, b) => a.latest - b.latest)
+  for (const { earliest, latest } of displays) {
+    let day = earliest
+    // Skip only full days, bounded by the number of displays, not the delay.
+    while (used.get(day) === dailyLimit) {
+      if (day === latest) return false
+      day++
+    }
+    used.set(day, (used.get(day) ?? 0) + 1)
+  }
+  return true
+}
+
 function readProgress(
   value: unknown,
   day: number,
-): { record: MasteryRecord; lastDisplay?: number } | null {
+  displays: DisplayWindow[],
+): MasteryRecord | null {
   if (!object(value)) return null
   const { state, introductions, practices, last_success_day, reminders, due_day } = value
   if (!integer(introductions, 3) || !integer(practices, 3) || !integer(reminders, 2)) return null
@@ -53,7 +77,7 @@ function readProgress(
     reminders === 0 &&
     due_day === null
   ) {
-    return { record: { state, introductions, practices, last_success_day, reminders, due_day } }
+    return { state, introductions, practices, last_success_day, reminders, due_day }
   }
   if (!integer(last_success_day, day)) return null
   if (
@@ -63,23 +87,23 @@ function readProgress(
     reminders === 0 &&
     due_day === null
   ) {
-    return { record: { state, introductions, practices, last_success_day, reminders, due_day } }
+    return { state, introductions, practices, last_success_day, reminders, due_day }
   }
   if (practices !== 3 || !integer(due_day, day + 90)) return null
   const firstDue = last_success_day + 14
   if (state === "mastered" && reminders === 0 && due_day === firstDue) {
-    return { record: { state, introductions, practices, last_success_day, reminders, due_day } }
+    return { state, introductions, practices, last_success_day, reminders, due_day }
   }
   if (state !== "dormant" || reminders === 0) return null
-  // Delays are unbounded and the count saturates at two. Only the latest display
-  // can be inferred from the next due day, not the full reminder history.
   const lastDisplay = due_day - (reminders === 1 ? 45 : 90)
   const earliestDisplay = reminders === 1 ? firstDue : firstDue + 45
   if (lastDisplay < earliestDisplay || lastDisplay > day) return null
-  return {
-    record: { state, introductions, practices, last_success_day, reminders, due_day },
-    lastDisplay,
+  displays.push({ earliest: lastDisplay, latest: lastDisplay })
+  // Saturation proves one earlier display, not its exact date or any further repeats.
+  if (reminders === 2) {
+    displays.push({ earliest: firstDue, latest: lastDisplay - 45 })
   }
+  return { state, introductions, practices, last_success_day, reminders, due_day }
 }
 
 // Rebuild, never re-save an object supplied by storage, even if its known fields validate.
@@ -102,17 +126,15 @@ function decode(value: unknown): DiscoveryData | null {
   const ids = discoveryIds.filter((id) => muted.includes(id))
   if (ids.length !== muted.length) return null
   const features: Partial<Record<DiscoveryId, MasteryRecord>> = {}
-  let sameDayReminders = 0
+  const displays: DisplayWindow[] = []
   for (const id of discoveryIds) {
     if (!Object.hasOwn(records, id)) continue
     if (lastDay === null) return null
-    const progress = readProgress(records[id], lastDay)
+    const progress = readProgress(records[id], lastDay, displays)
     if (!progress) return null
-    if (progress.lastDisplay === lastDay) sameDayReminders++
-    features[id] = progress.record
+    features[id] = progress
   }
-  // Only a lower bound: introductions also count and later successes erase reminder dates.
-  if (sameDayReminders > shownToday) return null
+  if (lastDay !== null && !displaysFit(displays, lastDay, shownToday)) return null
   return { off, releaseIntroductions, muted: ids, lastDay, shownToday, features }
 }
 

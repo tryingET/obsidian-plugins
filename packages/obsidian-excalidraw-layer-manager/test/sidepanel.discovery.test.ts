@@ -14,6 +14,10 @@ const preview = "preview.selection"
 const follow = "canvas.follow"
 const locator = "preview.locator"
 
+function dormant(reminders: number, due_day: number, last_success_day = 10) {
+  return { state: "dormant", introductions: 0, practices: 3, last_success_day, reminders, due_day }
+}
+
 function fixture(initial: unknown = null) {
   let saved = initial
   let now = 10
@@ -227,16 +231,7 @@ describe("private shortcut discovery", () => {
         muted: [],
         lastDay,
         shownToday: 0,
-        features: {
-          [follow]: {
-            state: "dormant",
-            introductions: 0,
-            practices: 3,
-            last_success_day: 10,
-            reminders,
-            due_day,
-          },
-        },
+        features: { [follow]: dormant(reminders, due_day) },
       }
       const { policy, app, open, present, day, saved } = fixture(corrupt)
       day(due_day)
@@ -333,6 +328,161 @@ describe("private shortcut discovery", () => {
     expect(changed.app.saveLocalStorage).not.toHaveBeenCalled()
     expect(changed.saved()).toStrictEqual(corrupt)
   })
+
+  it.each([
+    { lastDay: 25, pair: dormant(1, 69), target: dormant(1, 70), badDue: 69, probeDay: 69 },
+    { lastDay: 70, pair: dormant(2, 159), target: dormant(2, 160), badDue: 159, probeDay: 159 },
+    { lastDay: 160, pair: dormant(2, 249), target: dormant(2, 250), badDue: 249, probeDay: 249 },
+    // Mixed stages: the pair last displayed on 69, so both *first* displays were on 24.
+    { lastDay: 69, pair: dormant(2, 159), target: dormant(1, 75), badDue: 69, probeDay: 70 },
+  ])(
+    "rejects a third earlier display without overwriting the day-$lastDay snapshot",
+    ({ lastDay, pair, target, badDue, probeDay }) => {
+      const mixed = pair.reminders !== target.reminders
+      const seed = {
+        off: false,
+        releaseIntroductions: true,
+        muted: mixed ? [] : [preview, follow],
+        lastDay,
+        shownToday: mixed ? 2 : 1,
+        features: { [preview]: pair, [locator]: target, [follow]: pair },
+      }
+      const valid = fixture(seed)
+      valid.day(probeDay)
+      for (let i = 0; i < 3; i++) valid.open()
+      expect(valid.policy.inspect()).toStrictEqual({ status: "local", data: seed })
+      expect(valid.present).not.toHaveBeenCalled()
+      expect(valid.app.saveLocalStorage).not.toHaveBeenCalled()
+      valid.day(target.due_day)
+      for (let i = 0; i < 3; i++) valid.open()
+      expect(valid.present.mock.calls.map(([hint]) => hint.feature.id)).toEqual([locator])
+      expect(valid.app.saveLocalStorage).toHaveBeenCalledOnce()
+      expect(valid.reload().inspect()).toMatchObject({
+        status: "local",
+        data: { features: { [locator]: { reminders: 2, due_day: target.due_day + 90 } } },
+      })
+
+      const corrupt = {
+        ...seed,
+        features: { ...seed.features, [locator]: { ...target, due_day: badDue } },
+      }
+      for (const input of [corrupt, { ...corrupt, off: true, muted: [] }]) {
+        const { day, policy, app, open, present, saved } = fixture(input)
+        day(probeDay)
+        for (let i = 0; i < 3; i++) open()
+        policy.confirmed(locator)
+        policy.configure({ off: false, releaseIntroductions: false })
+        policy.mute(follow, false)
+        expect(policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
+        expect(present).not.toHaveBeenCalled()
+        expect(app.saveLocalStorage).not.toHaveBeenCalled()
+        expect(saved()).toStrictEqual(input)
+        policy.reset()
+        expect(app.saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+          "layer-manager:shortcut-discovery:v1",
+          null,
+        )
+        expect(saved()).toBeNull()
+        expect(policy.inspect()).toMatchObject({ status: "local", data: { off: false } })
+      }
+    },
+  )
+
+  it("can split earlier displays across days 24 and 25 without refunding the day-70 cap", () => {
+    const seed = {
+      off: false,
+      releaseIntroductions: true,
+      muted: [],
+      lastDay: 70,
+      shownToday: 2,
+      features: {
+        [preview]: dormant(2, 160),
+        [locator]: dormant(1, 69),
+        [follow]: dormant(2, 160),
+      },
+    }
+    const { policy, day, open, present, app, reload } = fixture(seed)
+    day(70)
+    for (let i = 0; i < 3; i++) open()
+    expect(policy.inspect()).toStrictEqual({ status: "local", data: seed })
+    expect(present).not.toHaveBeenCalled()
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
+    day(71)
+    open()
+    expect(present).toHaveBeenCalledOnce()
+    expect(reload().inspect()).toMatchObject({
+      status: "local",
+      data: { shownToday: 1, features: { [locator]: { due_day: 161 } } },
+    })
+  })
+
+  it("allows an arbitrarily delayed earlier reminder even when its first eligible day is full", () => {
+    const seed = {
+      off: true,
+      releaseIntroductions: false,
+      muted: [preview, follow],
+      lastDay: Number.MAX_SAFE_INTEGER - 90,
+      shownToday: 1,
+      features: {
+        [preview]: dormant(1, 69),
+        [locator]: dormant(2, Number.MAX_SAFE_INTEGER),
+        [follow]: dormant(1, 69),
+      },
+    }
+    const { policy, day, open, present, app } = fixture(seed)
+    day(seed.lastDay)
+    open()
+    policy.confirmed(locator)
+    expect(policy.inspect()).toStrictEqual({ status: "local", data: seed })
+    expect(present).not.toHaveBeenCalled()
+    expect(app.saveLocalStorage).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 1, 2])(
+    "matches exhaustive small display histories at shownToday=%i",
+    (shownToday) => {
+      // All possible actual displays for these records, independently of the decoder.
+      const choices = [
+        { record: dormant(1, 69), paths: [[24]] },
+        { record: dormant(1, 70), paths: [[25]] },
+        { record: dormant(1, 114), paths: [[69]] },
+        { record: dormant(1, 115), paths: [[70]] },
+        { record: dormant(2, 159), paths: [[24, 69]] },
+        {
+          record: dormant(2, 160),
+          paths: [
+            [24, 70],
+            [25, 70],
+          ],
+        },
+        { record: dormant(2, 160, 11), paths: [[25, 70]] },
+      ]
+      const fits = (days: number[]) =>
+        days.every((d) => days.filter((day) => day === d).length <= (d === 70 ? shownToday : 2))
+      for (const a of choices) {
+        for (const b of choices) {
+          for (const c of choices) {
+            const possible = a.paths.some((x) =>
+              b.paths.some((y) => c.paths.some((z) => fits([...x, ...y, ...z]))),
+            )
+            const seed = {
+              off: false,
+              releaseIntroductions: true,
+              muted: [follow],
+              lastDay: 70,
+              shownToday,
+              features: { [preview]: a.record, [locator]: b.record, [follow]: c.record },
+            }
+            const store = new DiscoveryStore({
+              loadLocalStorage: () => seed,
+              saveLocalStorage: vi.fn(),
+            })
+            expect(store.read().status, JSON.stringify(seed)).toBe(possible ? "local" : "error")
+          }
+        }
+      }
+    },
+  )
 
   it("pauses all lessons on a corrupt reread without replacing the last good counters", () => {
     const { policy, app, open, present, day, saved } = fixture()
