@@ -207,6 +207,75 @@ describe("private shortcut discovery", () => {
     expect(policy.inspect().data.features[follow]?.due_day).toBe(194)
   })
 
+  it.each([
+    { reminders: 1, due_day: 11, lastDay: 10 }, // M9 F5
+    { reminders: 1, due_day: 68, lastDay: 24 }, // display before day 24
+    { reminders: 1, due_day: 70, lastDay: 24 }, // display after lastDay
+    { reminders: 2, due_day: 158, lastDay: 69 }, // display before day 69
+    { reminders: 2, due_day: 160, lastDay: 69 }, // display after lastDay
+  ])(
+    "preserves corrupt storage without hinting: $reminders shown, due $due_day, last day $lastDay",
+    ({ reminders, due_day, lastDay }) => {
+      const corrupt = {
+        off: false,
+        releaseIntroductions: true,
+        muted: [],
+        lastDay,
+        shownToday: 0,
+        features: {
+          [follow]: {
+            state: "dormant",
+            introductions: 0,
+            practices: 3,
+            last_success_day: 10,
+            reminders,
+            due_day,
+          },
+        },
+      }
+      const { policy, app, open, present, day, saved } = fixture(corrupt)
+      day(due_day)
+      open(follow)
+      expect(saved()).toStrictEqual(corrupt)
+      expect(present).not.toHaveBeenCalled()
+      policy.confirmed(follow)
+      policy.mute(locator, true)
+      policy.configure({ off: false })
+      expect(policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
+      expect(app.saveLocalStorage).not.toHaveBeenCalled()
+    },
+  )
+
+  it("round-trips the earliest reminders and a delayed repeat after the counter saturates", () => {
+    const { policy, reload, day, open, present } = fixture()
+    for (let n = 0; n < 3; n++) policy.confirmed(follow)
+    for (const [display, reminders, due_day] of [
+      [24, 1, 69],
+      [69, 2, 159],
+      [159, 2, 249],
+      [300, 2, 390],
+    ] as const) {
+      day(display)
+      // An unrelated success can move lastDay past the previous display, even past due.
+      policy.confirmed(preview)
+      open(follow)
+      expect(reload().inspect()).toMatchObject({
+        status: "local",
+        data: {
+          lastDay: display,
+          shownToday: 1,
+          features: { [follow]: { state: "dormant", last_success_day: 10, reminders, due_day } },
+        },
+      })
+    }
+    expect(present.mock.calls.map(([hint]) => hint.kind)).toEqual([
+      "remind",
+      "remind",
+      "remind",
+      "remind",
+    ])
+  })
+
   it("round-trips just the allowlist and erases with null, never script settings or session history", () => {
     const { policy, saved, reload, app, open } = fixture()
     open(preview)

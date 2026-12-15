@@ -63,13 +63,17 @@ function readProgress(value: unknown, day: number): MasteryRecord | null {
     return { state, introductions, practices, last_success_day, reminders, due_day }
   }
   if (practices !== 3 || !integer(due_day, day + 90)) return null
-  if (
-    (state === "mastered" && reminders === 0 && due_day === last_success_day + 14) ||
-    (state === "dormant" && reminders > 0 && due_day > last_success_day)
-  ) {
+  const firstDue = last_success_day + 14
+  if (state === "mastered" && reminders === 0 && due_day === firstDue) {
     return { state, introductions, practices, last_success_day, reminders, due_day }
   }
-  return null
+  if (state !== "dormant" || reminders === 0) return null
+  // Delays are unbounded and the count saturates at two. Only the latest display
+  // can be inferred from the next due day, not the full reminder history.
+  const lastDisplay = due_day - (reminders === 1 ? 45 : 90)
+  const earliestDisplay = reminders === 1 ? firstDue : firstDue + 45
+  if (lastDisplay < earliestDisplay || lastDisplay > day) return null
+  return { state, introductions, practices, last_success_day, reminders, due_day }
 }
 
 // Rebuild, never re-save an object supplied by storage, even if its known fields validate.
