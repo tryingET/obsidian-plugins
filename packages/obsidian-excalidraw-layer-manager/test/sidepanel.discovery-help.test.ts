@@ -331,6 +331,80 @@ describe("private discovery in keyboard help", () => {
     expect(policy.inspect().data.off).toBe(true)
   })
 
+  it.each([
+    [24, 1, 69],
+    [69, 2, 159],
+    [159, 2, 249],
+  ] as const)(
+    "requires budget for the Follow reminder on day %i",
+    (lastDay, reminders, due_day) => {
+      const follow = {
+        state: "dormant",
+        introductions: 0,
+        practices: 3,
+        last_success_day: 10,
+        reminders,
+        due_day,
+      }
+      for (const shownToday of [1, 0]) {
+        const seed = {
+          off: false,
+          releaseIntroductions: true,
+          muted: [],
+          lastDay,
+          shownToday,
+          features: { "canvas.follow": follow },
+        }
+        let saved: unknown = seed
+        const saveLocalStorage = vi.fn((_key: string, value: unknown) => {
+          saved = structuredClone(value)
+        })
+        const store = new DiscoveryStore({
+          loadLocalStorage: () => structuredClone(saved),
+          saveLocalStorage,
+        })
+        const { button, available, slot, data, reset, find, text } = displayFixture(
+          new ShortcutDiscovery(store, () => lastDay),
+        )
+        available.mockReturnValue(true)
+        for (let i = 0; i < 3; i++) {
+          click(button)
+          if (shownToday === 1 && i === 0) {
+            expect(slot).toMatchObject({ hidden: false })
+            expect(slot.textContent).toContain(": P —")
+          } else {
+            expect(slot).toMatchObject({ hidden: true, textContent: "" })
+          }
+          click(button)
+        }
+        if (shownToday === 1) {
+          expect(saveLocalStorage).toHaveBeenCalledOnce()
+          expect(saved).toMatchObject({
+            shownToday: 2,
+            features: { "preview.selection": { introductions: 1 } },
+          })
+        } else {
+          expect(data().off).toBe(true)
+          expect(find((el) => el.textContent === text("error"))).toBeDefined()
+          expect(find((el) => el.type === "checkbox")).toMatchObject({
+            checked: true,
+            disabled: true,
+          })
+          reset.click()
+          expect(saveLocalStorage).not.toHaveBeenCalled()
+          expect(saved).toStrictEqual(seed)
+          click(reset)
+          expect(saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+            "layer-manager:shortcut-discovery:v1",
+            null,
+          )
+          expect(saved).toBeNull()
+          expect(data()).toMatchObject({ off: false, shownToday: 0, features: {} })
+        }
+      }
+    },
+  )
+
   it("retains the pause and cap through storage loss and reports a failed reset until a trusted retry", () => {
     let saved: unknown = null
     const loadLocalStorage = () => saved

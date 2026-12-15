@@ -214,6 +214,10 @@ describe("private shortcut discovery", () => {
     { reminders: 1, due_day: 70, lastDay: 24 }, // display after lastDay
     { reminders: 2, due_day: 158, lastDay: 69 }, // display before day 69
     { reminders: 2, due_day: 160, lastDay: 69 }, // display after lastDay
+    // F5b: a future opportunity must not repair a display missing from shownToday.
+    { reminders: 1, due_day: 69, lastDay: 24 },
+    { reminders: 2, due_day: 159, lastDay: 69 },
+    { reminders: 2, due_day: 249, lastDay: 159 },
   ])(
     "preserves corrupt storage without hinting: $reminders shown, due $due_day, last day $lastDay",
     ({ reminders, due_day, lastDay }) => {
@@ -246,6 +250,89 @@ describe("private shortcut discovery", () => {
       expect(app.saveLocalStorage).not.toHaveBeenCalled()
     },
   )
+
+  it("counts both reminders on the stored day, even when reloading the next day", () => {
+    const { policy, day, open } = fixture()
+    for (let i = 0; i < 3; i++) {
+      policy.confirmed(follow)
+      policy.confirmed(preview)
+    }
+    day(24)
+    open(follow)
+    day(69)
+    open(follow)
+    open(preview) // Delayed first reminder coincides with Follow's second.
+    const valid = policy.inspect().data
+    expect(valid).toMatchObject({
+      lastDay: 69,
+      shownToday: 2,
+      features: { [follow]: { due_day: 159 }, [preview]: { due_day: 114 } },
+    })
+    // Success clears one reminder's history, not its charge.
+    policy.confirmed(follow)
+    expect(policy.inspect()).toMatchObject({
+      status: "local",
+      data: { shownToday: 2, features: { [follow]: { state: "mastered", reminders: 0 } } },
+    })
+
+    const full = fixture(valid)
+    full.day(69)
+    full.open()
+    expect(full.present).not.toHaveBeenCalled()
+    full.day(70)
+    expect(full.reload().inspect()).toStrictEqual({ status: "local", data: valid })
+    full.open()
+    expect(full.saved()).toMatchObject({ lastDay: 70, shownToday: 1 })
+
+    const missingOne = { ...valid, shownToday: 1 }
+    // Even the maximum counter cannot cover three reminders. Muting does not refund one.
+    const three = {
+      ...valid,
+      muted: [locator],
+      features: { ...valid.features, [locator]: valid.features[preview] },
+    }
+    for (const [corrupt, today] of [
+      [missingOne, 69],
+      [missingOne, 70],
+      [three, 70],
+    ] as const) {
+      const undercount = fixture(corrupt)
+      undercount.day(today)
+      undercount.open()
+      undercount.policy.confirmed(follow)
+      undercount.policy.configure({ off: false })
+      expect(undercount.policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
+      expect(undercount.present).not.toHaveBeenCalled()
+      expect(undercount.app.saveLocalStorage).not.toHaveBeenCalled()
+      expect(undercount.saved()).toStrictEqual(corrupt)
+    }
+  })
+
+  it("allows a later success at zero displays unless the due date proves a display that day", () => {
+    const { policy, day, open, reload } = fixture()
+    for (let i = 0; i < 3; i++) policy.confirmed(follow)
+    day(24)
+    open(follow)
+    day(25)
+    policy.confirmed(preview)
+    const valid = reload().inspect().data
+    expect(valid).toMatchObject({
+      lastDay: 25,
+      shownToday: 0,
+      features: { [follow]: { due_day: 69 }, [preview]: { last_success_day: 25 } },
+    })
+    const corrupt = {
+      ...valid,
+      features: { ...valid.features, [follow]: { ...valid.features[follow], due_day: 70 } },
+    }
+    const changed = fixture(corrupt)
+    changed.day(25)
+    changed.open()
+    expect(changed.policy.inspect()).toMatchObject({ status: "error", data: { off: true } })
+    expect(changed.present).not.toHaveBeenCalled()
+    expect(changed.app.saveLocalStorage).not.toHaveBeenCalled()
+    expect(changed.saved()).toStrictEqual(corrupt)
+  })
 
   it("pauses all lessons on a corrupt reread without replacing the last good counters", () => {
     const { policy, app, open, present, day, saved } = fixture()
