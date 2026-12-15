@@ -123,11 +123,12 @@ export function renderShortcutStudio(
     if (explanation) terms.push(copy.studio(explanation), english.studio(explanation))
     if (feature.demo === "double-map") terms.push(copy.studio("maps"), "double map", "double-map")
     const text = terms.join("\n").toLowerCase()
+    const matchesKey = (term: string) => caps.some((cap) => cap.matches(term))
     return {
+      matchesKey,
       filter(tokens: string[]) {
         const visible = tokens.every(
-          (token) =>
-            (token.length > 1 && text.includes(token)) || caps.some((cap) => cap.matches(token)),
+          (token) => (token.length > 1 && text.includes(token)) || matchesKey(token),
         )
         row.hidden = !visible
         for (const cap of caps) {
@@ -152,7 +153,7 @@ export function renderShortcutStudio(
   })
 
   const filter = () => {
-    const tokens = searchTokens(search.value)
+    const tokens = searchTokens(search.value, (term) => rows.some((row) => row.matchesKey(term)))
     clear.hidden = !search.value
     const count = rows.filter((row) => row.filter(tokens)).length
     const next = count ? copy.commandCount(count) : copy.diagnostic("none")

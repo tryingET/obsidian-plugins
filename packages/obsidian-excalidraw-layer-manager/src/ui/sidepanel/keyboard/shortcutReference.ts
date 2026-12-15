@@ -3,13 +3,21 @@ import type { keyboardCopy } from "./keyboardCopy.js"
 import type { ShortcutDiagnostic, ShortcutQuery } from "./keyboardDiagnostics.js"
 import { bindingLabels, type KeyboardPlatform, keyLabel } from "./keyboardLabels.js"
 
-export function searchTokens(value: string): string[] {
+function normalizeSearch(value: string): string {
+  // Collapse runs first so matching a separator never rescans a long pasted gap.
   return value
     .trim()
     .toLowerCase()
-    .replaceAll(/\s*\+\s*/g, "+")
-    .split(/\s+/)
-    .filter(Boolean)
+    .replaceAll(/\s+/g, " ")
+    .replaceAll(/ ?\+ ?/g, "+")
+}
+
+export function searchTokens(value: string, matchesKey: (term: string) => boolean): string[] {
+  const term = normalizeSearch(value)
+  if (!term) return []
+  // Keep complete labels like “Shift + Pfeil nach unten” intact; otherwise AND the words.
+  if (term.includes(" ") && matchesKey(term)) return [term]
+  return term.split(" ")
 }
 
 /** Each cap accepts its platform spelling, generic notation, logical key and physical aliases. */
@@ -34,15 +42,16 @@ export function referenceCaps(
         const prefix = name.slice(0, name.lastIndexOf("+") + 1)
         return [name, ...aliases.map((alias) => prefix + alias)]
       })
-      .map((name) => name.toLowerCase())
+      .map(normalizeSearch)
     const parts = chords.flatMap((name) => name.split("+"))
     return {
       label,
       spoken: [...label.split("+").slice(0, -1), spokenKey].join(" + "),
       matches(token: string): boolean {
-        // A single letter is a key, not a substring of every command containing it.
         if (token.includes("+")) return chords.includes(token)
-        return parts.some((part) => (token.length === 1 ? part === token : part.includes(token)))
+        // Single letters and whole multiword keys must not match fragments of other keys.
+        if (token.length === 1 || token.includes(" ")) return parts.includes(token)
+        return parts.some((part) => part.includes(token))
       },
     }
   })

@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest"
 import { keyboardFeatures } from "../src/ui/sidepanel/keyboard/featureRegistry.js"
 import { keyboardCopy } from "../src/ui/sidepanel/keyboard/keyboardCopy.js"
 import { lookupShortcut } from "../src/ui/sidepanel/keyboard/keyboardDiagnostics.js"
-import { bindingLabels } from "../src/ui/sidepanel/keyboard/keyboardLabels.js"
+import {
+  bindingLabels,
+  type KeyboardPlatform,
+} from "../src/ui/sidepanel/keyboard/keyboardLabels.js"
 import { SidepanelKeyboardHelp } from "../src/ui/sidepanel/render/keyboardHelp.js"
 import {
   FakeDocument,
@@ -19,13 +22,13 @@ function find(root: FakeDomElement, tag: string, text?: string) {
   return node
 }
 
-function fixture(locale: "en" | "de" = "en") {
+function fixture(locale: "en" | "de" = "en", platform: KeyboardPlatform = "apple") {
   const doc = new FakeDocument()
   const root = doc.createElement("div")
   const copy = keyboardCopy(locale)
   const preview = vi.fn()
   const tree = { host: { toggleSelectionPreview: preview }, actions: {} }
-  const help = new SidepanelKeyboardHelp("studio", copy, "apple", (query) =>
+  const help = new SidepanelKeyboardHelp("studio", copy, platform, (query) =>
     lookupShortcut(query, tree),
   )
   const render = (owner = doc) =>
@@ -104,7 +107,48 @@ describe("Read-only Shortcut Studio", () => {
     expect(status?.textContent).toBe(`${keyboardFeatures.length} Befehle`)
   })
 
+  describe.each(["en", "de"] as const)("%s key labels", (locale) => {
+    it.each(["apple", "windows", "linux", "generic"] as const)(
+      "finds and highlights every displayed and spoken cap on %s",
+      (platform) => {
+        const { row, filter } = fixture(locale, platform)
+        const separator = ` ${keyboardCopy(locale).studio("or")} `
+        for (const { id } of keyboardFeatures) {
+          const item = row(id)
+          const caps = flattenElements(item).filter((el) => el.tagName === "KBD")
+          const spoken = find(item, "SPAN").textContent?.split(separator) ?? []
+          expect(spoken).toHaveLength(caps.length)
+          for (const [index, cap] of caps.entries()) {
+            for (const query of [cap.textContent, spoken[index]]) {
+              if (!query) throw new Error(`Missing label for ${id} cap ${index}`)
+              expect(filter(query), query).toContain(id)
+              expect(cap.getAttribute("data-match"), query).toBe("true")
+            }
+          }
+        }
+      },
+    )
+  })
+
+  it("keeps independent terms separate unless they form a complete key label", () => {
+    const { filter } = fixture()
+    expect(filter("p a")).toEqual([]) // Not a fragment of “Up arrow”.
+    expect(filter("Shift + ArrowDown tree")).toEqual(["select.next"])
+  })
+
+  it("handles long pasted whitespace inside spoken keys, aliases and ordinary search terms", () => {
+    const { filter } = fixture("de")
+    const gap = " ".repeat(16_384)
+    expect(filter(` SHIFT\t+${gap}Pfeil${gap}nach\u00a0unten `)).toEqual(["select.next"])
+    expect(filter(`Alt + Eckige${gap}Klammer auf`)).toEqual(["move.out"])
+    expect(filter(`Shift${gap}+\tArrowDown`)).toEqual(["select.next"])
+    expect(filter(`board${gap}locator`)).toEqual(["preview.locator"])
+  })
+
   it.each([
+    ["Shift+Forward Delete (⌦)", "layer.delete", "Shift+Forward Delete (⌦)"],
+    ["Shift + Delete (⌫)", "layer.delete", "Shift+Delete (⌫)"],
+    ["Shift+Delete", "layer.delete", "Shift+Forward Delete (⌦)"],
     ["Meta + SHIFT + m", "select.addRange", "Cmd+Shift+M"],
     ["ctrl+spacebar", "select.toggle", "Ctrl+Space"],
     ["cmd+n", "select.toggle", "Cmd+N"],
