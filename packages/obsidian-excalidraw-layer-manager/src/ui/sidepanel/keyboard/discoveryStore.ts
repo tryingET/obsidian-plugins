@@ -102,21 +102,42 @@ function decode(value: unknown): DiscoveryData | null {
   return { off, releaseIntroductions, muted: ids, lastDay, shownToday, features }
 }
 
+// Resolve both capabilities together for each operation. Accessors can throw or change;
+// call exactly the methods we checked, with their original App receiver.
+function storageFor(app?: ObsidianAppLike) {
+  if (!app) return null
+  const { loadLocalStorage, saveLocalStorage } = app
+  if (typeof loadLocalStorage !== "function" || typeof saveLocalStorage !== "function") return null
+  return {
+    load: () => loadLocalStorage.call(app, key),
+    save: (value: DiscoveryData | null) => saveLocalStorage.call(app, key, value),
+  }
+}
+
 /** Sync Obsidian App API only. Re-read before changes so popouts share caps and preferences. */
 export class DiscoveryStore {
   #data = empty()
   #status: "local" | "memory" | "error" = "memory"
 
   constructor(private readonly app?: ObsidianAppLike) {
-    if (typeof app?.loadLocalStorage === "function" && typeof app.saveLocalStorage === "function") {
-      this.#status = "local"
+    try {
+      // Only absence at initialization is memory-only. Never downgrade a local store.
+      if (storageFor(app)) this.#status = "local"
+    } catch {
+      this.failClosed()
     }
+  }
+
+  private storage() {
+    const storage = storageFor(this.app)
+    if (!storage) throw new Error("App storage is no longer available")
+    return storage
   }
 
   read() {
     if (this.#status === "local") {
       try {
-        const data = decode(this.app?.loadLocalStorage?.(key))
+        const data = decode(this.storage().load())
         if (data) this.#data = data
         else this.failClosed()
       } catch {
@@ -133,14 +154,21 @@ export class DiscoveryStore {
   }
 
   write(next: DiscoveryData | null) {
-    this.#data = next ?? empty()
-    if (this.#status === "memory" || (this.#status === "error" && next !== null)) return
+    if (this.#status === "memory") {
+      this.#data = next ?? empty()
+      return
+    }
+    if (this.#status === "error" && next !== null) return
     try {
-      this.app?.saveLocalStorage?.(key, next)
+      // Reset may erase malformed data, but not through a broken reader. Verify deletion
+      // before discarding the last good counters or turning hints back on.
+      if (next === null) this.storage().load()
+      this.storage().save(next)
+      if (next === null && this.storage().load() != null) return this.failClosed()
+      this.#data = next ?? empty()
       this.#status = "local"
     } catch {
-      // Continue with the in-memory settings and surface that disk data may remain.
-      this.#status = "error"
+      this.failClosed()
     }
   }
 }

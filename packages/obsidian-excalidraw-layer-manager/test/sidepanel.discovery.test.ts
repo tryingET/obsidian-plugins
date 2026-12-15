@@ -255,6 +255,161 @@ describe("private shortcut discovery", () => {
     })
   })
 
+  it("accepts an empty result from a real reader, not just null", () => {
+    const { app, open, saved } = fixture()
+    app.loadLocalStorage.mockReturnValueOnce(undefined)
+    open()
+    expect(saved()).toMatchObject({ off: false, shownToday: 1 })
+  })
+
+  describe.each(["loadLocalStorage", "saveLocalStorage"] as const)("%s", (method) => {
+    function denied(): never {
+      throw new Error("storage unavailable")
+    }
+
+    it("uses memory for initial absence but fails closed on a throwing getter", () => {
+      const { app, reload, saved } = fixture()
+      const original = app[method]
+      Reflect.deleteProperty(app, method)
+      const memory = reload()
+      memory.confirmed(preview)
+      expect(memory.inspect()).toMatchObject({
+        status: "memory",
+        data: { off: false, features: { [preview]: { practices: 1 } } },
+      })
+      Object.defineProperty(app, method, { configurable: true, get: denied })
+      const blocked = reload()
+      blocked.reset()
+      expect(blocked.inspect()).toMatchObject({ status: "error", data: { off: true } })
+      Object.defineProperty(app, method, { value: original })
+      blocked.configure({ off: false })
+      expect(blocked.inspect()).toMatchObject({ status: "error", data: { off: true } })
+      expect(app.loadLocalStorage).not.toHaveBeenCalled()
+      expect(app.saveLocalStorage).not.toHaveBeenCalled()
+      expect(saved()).toBeNull()
+      blocked.reset()
+      expect(blocked.inspect()).toMatchObject({ status: "local", data: { off: false } })
+    })
+
+    it.each(["missing", "throwing getter"])(
+      "freezes the last snapshot on loss (%s) until explicit reset",
+      (loss) => {
+        const { app, policy, open, present, saved } = fixture()
+        open()
+        policy.confirmed(preview)
+        policy.mute(locator, true)
+        policy.configure({ off: true, releaseIntroductions: false })
+        const before = structuredClone(saved())
+        const original = app[method]
+        app.saveLocalStorage.mockClear()
+        if (loss === "missing") Reflect.deleteProperty(app, method)
+        else Object.defineProperty(app, method, { configurable: true, get: denied })
+        expect(policy.inspect()).toStrictEqual({ status: "error", data: before })
+        policy.reset()
+        expect(policy.inspect()).toStrictEqual({ status: "error", data: before })
+        Object.defineProperty(app, method, { value: original })
+        app.loadLocalStorage.mockClear()
+        policy.configure({ off: false })
+        policy.mute(locator, false)
+        policy.confirmed(preview)
+        open()
+        expect(policy.inspect()).toStrictEqual({ status: "error", data: before })
+        expect(present).toHaveBeenCalledOnce()
+        expect(app.loadLocalStorage).not.toHaveBeenCalled()
+        expect(app.saveLocalStorage).not.toHaveBeenCalled()
+        expect(saved()).toStrictEqual(before)
+        policy.reset()
+        expect(app.saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+          "layer-manager:shortcut-discovery:v1",
+          null,
+        )
+        expect(saved()).toBeNull()
+        expect(policy.inspect()).toMatchObject({
+          status: "local",
+          data: { off: false, shownToday: 0 },
+        })
+      },
+    )
+
+    it("checks again at commit if a capability disappears after the read", () => {
+      const { app, policy, saved } = fixture()
+      policy.confirmed(preview)
+      const before = policy.inspect().data
+      policy.open(
+        () => true,
+        () => {
+          Reflect.deleteProperty(app, method)
+          return true
+        },
+      )
+      expect(saved()).toStrictEqual(before)
+      expect(policy.inspect()).toStrictEqual({ status: "error", data: { ...before, off: true } })
+    })
+
+    it("does not clear progress when the method throws during reset", () => {
+      const { app, policy, open, saved } = fixture()
+      open()
+      const before = policy.inspect().data
+      app[method].mockImplementationOnce(denied)
+      policy.reset()
+      expect(saved()).toStrictEqual(before)
+      expect(policy.inspect()).toStrictEqual({ status: "error", data: { ...before, off: true } })
+    })
+  })
+
+  it("does not erase through a stale writer when reset loses access during its preflight", () => {
+    const { app, policy, open, saved } = fixture()
+    open()
+    policy.configure({ off: true })
+    const before = policy.inspect().data
+    const save = app.saveLocalStorage.mockClear()
+    app.loadLocalStorage.mockImplementationOnce(() => {
+      Reflect.deleteProperty(app, "saveLocalStorage")
+      return before
+    })
+    policy.reset()
+    expect(save).not.toHaveBeenCalled()
+    expect(saved()).toStrictEqual(before)
+    expect(policy.inspect()).toStrictEqual({ status: "error", data: before })
+  })
+
+  it("stays paused if the reader disappears before the reset can be verified", () => {
+    const { app, policy, open, saved } = fixture()
+    open()
+    const before = policy.inspect().data
+    const load = app.loadLocalStorage
+    const save = app.saveLocalStorage.getMockImplementation()
+    app.saveLocalStorage.mockImplementationOnce((key, value) => {
+      save?.(key, value)
+      Reflect.deleteProperty(app, "loadLocalStorage")
+    })
+    policy.reset()
+    expect(saved()).toBeNull()
+    app.loadLocalStorage = load
+    expect(policy.inspect()).toStrictEqual({ status: "error", data: { ...before, off: true } })
+    policy.reset()
+    expect(policy.inspect()).toMatchObject({ status: "local", data: { off: false, shownToday: 0 } })
+  })
+
+  it("keeps the previous counters paused after a failed write or an ignored deletion", () => {
+    const { app, policy, open, saved } = fixture()
+    open()
+    const before = policy.inspect().data
+    app.saveLocalStorage.mockImplementationOnce(() => {
+      throw new Error("full")
+    })
+    policy.confirmed(preview)
+    const paused = { status: "error", data: { ...before, off: true } }
+    expect(policy.inspect()).toStrictEqual(paused)
+    app.saveLocalStorage.mockImplementationOnce(() => {})
+    policy.reset()
+    expect(policy.inspect()).toStrictEqual(paused)
+    expect(saved()).toStrictEqual(before)
+    policy.reset()
+    expect(saved()).toBeNull()
+    expect(policy.inspect().status).toBe("local")
+  })
+
   it("fails closed on unreadable opt-outs, exposes failed writes and shares fallback in memory", () => {
     const { policy, open, app, present } = fixture({ off: "not a boolean" })
     open()

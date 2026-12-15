@@ -99,7 +99,9 @@ const english = {
       "At most one hint per opening and two per UTC day. Only preferences, counts and UTC days for these shortcuts. No history, network or sync. Turning hints off pauses learning too.",
     local: "Stored locally for this vault on this device. Not encrypted or separated by account.",
     memory: "Memory only. Preferences and progress may disappear when you close Layer Manager.",
-    error: "Local storage failed. Changes may not persist and old data may remain. Reset to retry.",
+    error:
+      "Local storage failed. Hints and learning are paused. The data shown may differ from storage. Only a reset will retry.",
+    resetFailed: "Reset not confirmed. Old data may remain. Try again when storage is available.",
 
     practice: "Practice on a sample board",
     instructions:
@@ -212,7 +214,9 @@ const german = {
     memory:
       "Nur im Arbeitsspeicher. Einstellungen und Fortschritt können beim Schließen des Layer Managers verloren gehen.",
     error:
-      "Lokaler Speicherfehler. Änderungen sind eventuell nicht dauerhaft, alte Daten können erhalten bleiben. Zum erneuten Versuch zurücksetzen.",
+      "Lokaler Speicherfehler. Hinweise und Lernen pausieren. Die Anzeige kann von den gespeicherten Daten abweichen. Nur beim Zurücksetzen wird es erneut versucht.",
+    resetFailed:
+      "Zurücksetzen nicht bestätigt. Alte Daten können erhalten bleiben. Versuche es erneut, sobald der Speicher verfügbar ist.",
 
     practice: "Auf einer Beispielzeichnung üben",
     instructions:

@@ -174,6 +174,62 @@ describe("private discovery in keyboard help", () => {
     expect(policy.inspect().data.off).toBe(true)
   })
 
+  it("retains the pause and cap through storage loss and reports a failed reset until a trusted retry", () => {
+    let saved: unknown = null
+    const loadLocalStorage = () => saved
+    const saveLocalStorage = vi.fn((_key: string, value: unknown) => {
+      saved = structuredClone(value)
+    })
+    const app = { loadLocalStorage, saveLocalStorage }
+    const { button, available, help, slot, toggle, text, data, reset, find } = fixture(
+      new ShortcutDiscovery(new DiscoveryStore(app), () => 10),
+    )
+    available.mockReturnValue(true)
+    for (let i = 0; i < 3; i++) {
+      if (i) click(button)
+      click(button)
+      expect(slot).toMatchObject({ hidden: i === 2 })
+    }
+    toggle(text("pause"), true)
+    const paused = data()
+    expect(paused).toMatchObject({ off: true, shownToday: 2 })
+    expect(saved).toStrictEqual(paused)
+    saveLocalStorage.mockClear()
+    Reflect.deleteProperty(app, "loadLocalStorage")
+    help.restoreFocus()
+    click(button)
+    click(button)
+    expect(saved).toStrictEqual(paused)
+    expect(data()).toStrictEqual(paused)
+    expect(slot).toMatchObject({ hidden: true })
+    expect(find((el) => el.textContent === text("error")).getAttribute("aria-live")).toBe("polite")
+    const pause = find((el) => el.type === "checkbox")
+    expect(pause).toMatchObject({ checked: true, disabled: true })
+
+    app.loadLocalStorage = loadLocalStorage
+    Reflect.deleteProperty(app, "saveLocalStorage")
+    click(reset)
+    const failure = find((el) => el.textContent === text("resetFailed"))
+    expect(failure.getAttribute("aria-live")).toBe("polite")
+    expect(data()).toStrictEqual(paused)
+    expect(saved).toStrictEqual(paused)
+    app.saveLocalStorage = saveLocalStorage
+    help.restoreFocus()
+    reset.click()
+    expect(saveLocalStorage).not.toHaveBeenCalled()
+    expect(data()).toStrictEqual(paused)
+    click(reset)
+    expect(saveLocalStorage).toHaveBeenCalledExactlyOnceWith(
+      "layer-manager:shortcut-discovery:v1",
+      null,
+    )
+    expect(saved).toBeNull()
+    expect(failure.textContent).toBe("")
+    expect(find((el) => el.textContent === text("local"))).toBeDefined()
+    expect(data()).toMatchObject({ off: false, shownToday: 0, features: {} })
+    expect(pause).toMatchObject({ checked: false, disabled: false })
+  })
+
   it("reflects another open view's opt-out and reset without spending, moving focus or retaining disposed controls", () => {
     const first = fixture()
     const other = fixture(first.policy)

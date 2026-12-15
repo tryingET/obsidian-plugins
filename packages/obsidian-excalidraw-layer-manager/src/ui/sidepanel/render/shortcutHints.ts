@@ -46,7 +46,7 @@ export function renderShortcutHints(
   settings.appendChild(doc.createElement("p")).textContent = copy.studio("privacy")
   const storage = settings.appendChild(doc.createElement("p"))
   const cleanups: (() => void)[] = []
-  const sync: ((data: DiscoveryData) => void)[] = []
+  const sync: ((data: DiscoveryData, disabled: boolean) => void)[] = []
   let current: DiscoveryHint | null = null
 
   function clear() {
@@ -77,8 +77,9 @@ export function renderShortcutHints(
     const control = line.appendChild(doc.createElement("input"))
     control.type = "checkbox"
     line.appendChild(doc.createElement("span")).textContent = label
-    sync.push((data) => {
+    sync.push((data, disabled) => {
       control.checked = checked(data)
+      control.disabled = disabled
     })
     onClick(control, () => apply(control.checked))
   }
@@ -109,15 +110,25 @@ export function renderShortcutHints(
   const reset = inspect.appendChild(doc.createElement("button"))
   reset.type = "button"
   reset.textContent = copy.studio("reset")
-  onClick(reset, () => policy.reset())
+  const resetStatus = inspect.appendChild(doc.createElement("div"))
+  let resetRequested = false
+  onClick(reset, () => {
+    resetRequested = true
+    policy.reset()
+  })
 
   function refresh() {
     const { data, status } = policy.inspect()
-    for (const update of sync) update(data)
+    for (const update of sync) update(data, status === "error")
+    if (status !== "error") resetRequested = false
     if (storage.textContent !== copy.studio(status)) {
-      storage.setAttribute("aria-live", status === "error" ? "polite" : "off")
+      const live = status === "error" ? "polite" : "off"
+      storage.setAttribute("aria-live", live)
+      resetStatus.setAttribute("aria-live", live)
       storage.textContent = copy.studio(status)
     }
+    const message = resetRequested ? copy.studio("resetFailed") : ""
+    if (resetStatus.textContent !== message) resetStatus.textContent = message
 
     const json = JSON.stringify(data, null, 2)
     if (dataView.textContent !== json) dataView.textContent = json
