@@ -9,58 +9,77 @@ export interface DiscoveryPort {
   readonly available: (id: DiscoveryId) => boolean
 }
 
-// A scrolled, hidden or clipped slot isn't an opportunity. Never scroll it into view.
-function visible(slot: HTMLElement, panel: HTMLElement): boolean {
-  const doc = panel.ownerDocument
-  if (
-    doc.hidden ||
-    slot.isConnected === false ||
-    slot.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false
+// Keep the entire inline note in Studio and in both viewports. Client rects
+// are layout-relative; zoom or a soft keyboard can shift the visible area.
+function fits(rect: DOMRect, panel: DOMRect, view: Window): boolean {
+  const viewport = view.visualViewport
+  return (
+    !!viewport &&
+    rect.left >= Math.max(panel.left, 0, viewport.offsetLeft) &&
+    rect.top >= Math.max(panel.top, 0, viewport.offsetTop) &&
+    rect.right <= Math.min(panel.right, view.innerWidth, viewport.offsetLeft + viewport.width) &&
+    rect.bottom <= Math.min(panel.bottom, view.innerHeight, viewport.offsetTop + viewport.height)
   )
+}
+
+// A plain-text note must itself win the hit tests. Probe just inside the
+// outside edges for partial clips, and inside each line for covered text.
+function exposed(
+  root: Document | ShadowRoot,
+  slot: HTMLElement,
+  rect: DOMRect,
+  region: "slot" | "line",
+): boolean {
+  const { left, top, width, height } = rect
+  if (!(width > 0 && height > 0)) return false
+  // Stay inside exclusive right/bottom edges by one Chromium layout unit,
+  // not a whole CSS pixel (a fractional clip would then pass).
+  const inset = 1 / 64
+  const dx = region === "slot" ? Math.min(inset, width / 4) : width / 8
+  const dy = region === "slot" ? Math.min(inset, height / 4) : height / 4
+  for (const x of [left + dx, left + width / 2, rect.right - dx]) {
+    for (const y of [top + dy, top + height / 2, rect.bottom - dy]) {
+      if (root.elementFromPoint(x, y) !== slot) return false
+    }
+  }
+  return true
+}
+
+// Evidence at the trusted opening, not proof of paint or attention. Don't
+// scroll, wait, or charge on refresh. The host can adopt Studio into a new window.
+function visible(slot: HTMLElement, panel: HTMLElement): boolean {
+  try {
+    const doc = slot.ownerDocument
+    const view = doc.defaultView
+    if (
+      !view ||
+      doc.hidden !== false ||
+      !slot.isConnected ||
+      !panel.contains(slot) ||
+      !slot.checkVisibility({
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+        contentVisibilityAuto: true,
+      })
+    )
+      return false
+    const rect = slot.getBoundingClientRect()
+    if (!fits(rect, panel.getBoundingClientRect(), view)) return false
+    const root = slot.getRootNode() as Document | ShadowRoot
+    if (!exposed(root, slot, rect, "slot")) return false
+    const range = doc.createRange()
+    range.selectNodeContents(slot)
+    const fragments = range.getClientRects()
+    return (
+      fragments.length > 0 &&
+      Array.from(fragments).every(
+        (line) => fits(line, rect, view) && exposed(root, slot, line, "line"),
+      )
+    )
+  } catch {
+    // Missing or throwing browser probes: prefer a repeat to losing a reminder.
     return false
-  const rect = slot.getBoundingClientRect()
-  if (!(rect.width > 0 && rect.height > 0)) return false
-
-  // Client rects are layout-relative. A keyboard or zoom can shrink or shift the visible area.
-  const view = doc.defaultView
-  const viewport = view?.visualViewport
-  const box = panel.getBoundingClientRect()
-  let left = Math.max(box.left, 0, viewport?.offsetLeft ?? 0)
-  let top = Math.max(box.top, 0, viewport?.offsetTop ?? 0)
-  let right = Math.min(box.right, view?.innerWidth ?? box.right)
-  let bottom = Math.min(box.bottom, view?.innerHeight ?? box.bottom)
-  if (viewport) {
-    right = Math.min(right, viewport.offsetLeft + viewport.width)
-    bottom = Math.min(bottom, viewport.offsetTop + viewport.height)
   }
-
-  // checkVisibility doesn't test overflow. Intersect only clipped axes, excluding borders and scrollbars.
-  for (let node: HTMLElement | null = panel; node; node = node.parentElement) {
-    const style = view?.getComputedStyle?.(node)
-    if (!style) continue
-    // content-visibility:auto implies paint containment even when contain computes to none.
-    const paint =
-      style.contentVisibility === "auto" || /\b(paint|strict|content)\b/.test(style.contain)
-    const clipX = paint || (style.overflowX && style.overflowX !== "visible")
-    const clipY = paint || (style.overflowY && style.overflowY !== "visible")
-    if (!clipX && !clipY) continue
-    // Rects include ancestor scaling; client and offset metrics do not. Map the
-    // padding box into the measured border box, capping integer rounding there.
-    const bounds = node === panel ? box : node.getBoundingClientRect()
-    if (clipX) {
-      const scale = node.offsetWidth ? bounds.width / node.offsetWidth : 1
-      const x = bounds.left + (node.clientLeft ?? 0) * scale
-      left = Math.max(left, x)
-      right = Math.min(right, bounds.right, x + node.clientWidth * scale)
-    }
-    if (clipY) {
-      const scale = node.offsetHeight ? bounds.height / node.offsetHeight : 1
-      const y = bounds.top + (node.clientTop ?? 0) * scale
-      top = Math.max(top, y)
-      bottom = Math.min(bottom, bounds.bottom, y + node.clientHeight * scale)
-    }
-  }
-  return rect.left >= left && rect.top >= top && rect.right <= right && rect.bottom <= bottom
 }
 
 export function renderShortcutHints(

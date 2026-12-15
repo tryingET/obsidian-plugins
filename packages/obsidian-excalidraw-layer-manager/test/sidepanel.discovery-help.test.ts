@@ -8,6 +8,7 @@ import {
   type FakeDomElement,
   FakeDomEvent,
   flattenElements,
+  stubHintPresentation,
 } from "./sidepanelTestHarness.js"
 
 const click = (node: FakeDomElement) =>
@@ -38,6 +39,7 @@ function fixture(policy = new ShortcutDiscovery(new DiscoveryStore(), () => 10))
   const slot = find((el) => el.getAttribute("role") === "note")
   Object.assign(panel, { clientHeight: 240, clientWidth: 280 })
   Object.assign(slot, { clientHeight: 40, clientWidth: 240 })
+  const range = stubHintPresentation(slot)
   const reset = find((el) => el.textContent === copy.studio("reset"))
   const data = () => JSON.parse(find((el) => el.tagName === "PRE").textContent ?? "")
   function toggle(label: string, checked: boolean) {
@@ -55,6 +57,7 @@ function fixture(policy = new ShortcutDiscovery(new DiscoveryStore(), () => 10))
     panel,
     help,
     slot,
+    range,
     available,
     find,
     toggle,
@@ -79,7 +82,7 @@ function displayFixture(policy?: ShortcutDiscovery) {
     innerHeight: 700,
     getComputedStyle: (element: FakeDomElement) => element.style,
   })
-  Object.assign(slot, { checkVisibility: () => true })
+  ui.range.getClientRects.mockImplementation(() => [slot.getBoundingClientRect()])
   vi.spyOn(slot, "getBoundingClientRect").mockReturnValue({
     left: 12,
     right: 252,
@@ -145,6 +148,14 @@ describe("private discovery in keyboard help", () => {
         height: 17.5,
       })
     }
+    // Browser witness for these fixtures: paint ends at the *scaled* client
+    // edge, irrespective of how much border remains below it.
+    if (clip !== "soft keyboard") {
+      Object.assign(doc, {
+        elementFromPoint: (_x: number, y: number) =>
+          y < shell.clientHeight * (clip === "scaled shell" ? 0.5 : 1) ? slot : shell,
+      })
+    }
     const openings =
       kind === "remind"
         ? [
@@ -189,8 +200,102 @@ describe("private discovery in keyboard help", () => {
     }
   })
 
+  it("needs the text of every line exposed, not just hits around the slot", () => {
+    const { doc, range, slot, button, data, help } = displayFixture()
+    range.getClientRects.mockReturnValue([
+      { left: 12, right: 245, top: 90, bottom: 104, width: 233, height: 14 },
+      { left: 12, right: 60, top: 107, bottom: 121, width: 48, height: 14 },
+    ])
+    // Cover the middle of the short second line only. The slot center and edges still hit.
+    const cover = doc.createElement("div")
+    Object.assign(doc, {
+      elementFromPoint: (x: number, y: number) =>
+        x > 24 && x < 48 && y > 107 && y < 121 ? cover : slot,
+    })
+    const before = data()
+    click(button)
+    expect(data()).toStrictEqual(before)
+    expect(slot).toMatchObject({ hidden: true, textContent: "" })
+    expect(range.selectNodeContents).toHaveBeenCalledWith(slot)
+    Object.assign(doc, { elementFromPoint: () => slot })
+    help.restoreFocus()
+    expect(data()).toStrictEqual(before)
+    click(button)
+    click(button)
+    expect(slot.textContent).toContain("Shift+Z")
+    expect(data().shownToday).toBe(1)
+    help.restoreFocus()
+    expect(range.selectNodeContents).toHaveBeenCalledTimes(2)
+  })
+
+  it("requires current owner and root evidence after adoption", () => {
+    const { doc, slot, panel, button, data } = displayFixture()
+    const next = new FakeDocument()
+    Object.assign(panel, { ownerDocument: next })
+    Object.assign(slot, { ownerDocument: next })
+    const range = stubHintPresentation(slot)
+    Object.assign(doc, { hidden: true })
+    const host = next.createElement("div")
+    Object.assign(next, { elementFromPoint: () => host })
+    const root = { elementFromPoint: vi.fn(() => host) }
+    Object.assign(slot, { getRootNode: () => root })
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    root.elementFromPoint.mockReturnValue(slot)
+    click(button)
+    expect(range.selectNodeContents).toHaveBeenCalledWith(slot)
+    expect(slot.textContent).toContain("Shift+Z")
+    expect(data().shownToday).toBe(1)
+  })
+
+  it.each([
+    "missing visibility",
+    "disconnected",
+    "missing hit test",
+    "null hit",
+    "throwing hit test",
+    "missing viewport",
+    "missing range",
+    "empty range",
+    "throwing range",
+    "degenerate fragment",
+  ])("declines uncertain evidence without spending or breaking help: %s", (fault) => {
+    const { button, doc, slot, range, data } = displayFixture()
+    const fail = () => {
+      throw new Error("probe unavailable")
+    }
+    if (fault === "missing visibility") Object.assign(slot, { checkVisibility: undefined })
+    if (fault === "disconnected") Object.assign(slot, { isConnected: false })
+    if (fault === "missing hit test") Object.assign(doc, { elementFromPoint: undefined })
+    if (fault === "null hit") Object.assign(doc, { elementFromPoint: () => null })
+    if (fault === "throwing hit test") Object.assign(doc, { elementFromPoint: fail })
+    if (fault === "missing viewport") Object.assign(doc.defaultView, { visualViewport: null })
+    if (fault === "missing range") Object.assign(doc, { createRange: undefined })
+    if (fault === "empty range") range.getClientRects.mockReturnValue([])
+    if (fault === "throwing range") range.getClientRects.mockImplementation(fail)
+    if (fault === "degenerate fragment")
+      range.getClientRects.mockReturnValue([
+        { left: 12, right: 12, top: 90, bottom: 104, width: 0, height: 14 },
+      ])
+    const before = data()
+    click(button)
+    expect(button).toMatchObject({ ariaExpanded: "true" })
+    expect(slot).toMatchObject({ hidden: true, textContent: "" })
+    expect(data()).toStrictEqual(before)
+    click(button)
+    stubHintPresentation(slot)
+    click(button)
+    expect(slot.textContent).toContain("Shift+Z")
+    expect(data().shownToday).toBe(1)
+  })
+
   it("respects the clipping axis and client area, not non-clipping or border boxes", () => {
-    const { shell, wrapper, button, slot, data } = displayFixture()
+    const { doc, shell, wrapper, button, slot, data } = displayFixture()
+    Object.assign(doc, {
+      elementFromPoint: (x: number, y: number) =>
+        x >= 1 && x < 1 + shell.clientWidth && y < wrapper.clientHeight ? slot : shell,
+    })
     Object.assign(shell.style, { overflowX: "clip", overflowY: "visible" })
     Object.assign(shell, { clientLeft: 1, clientWidth: 250, clientHeight: 65 })
     vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
@@ -216,7 +321,10 @@ describe("private discovery in keyboard help", () => {
   })
 
   it("scales the client inset and extent together on a horizontal clip", () => {
-    const { shell, button, data } = displayFixture()
+    const { doc, shell, button, slot, data } = displayFixture()
+    Object.assign(doc, {
+      elementFromPoint: (x: number) => (x >= 12 && x < 12 + shell.clientWidth / 2 ? slot : shell),
+    })
     Object.assign(shell.style, { overflowX: "clip", overflowY: "visible" })
     Object.assign(shell, { offsetWidth: 600, clientLeft: 24, clientWidth: 479 })
     vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
@@ -236,7 +344,10 @@ describe("private discovery in keyboard help", () => {
   })
 
   it("rejects a partial paint clip even when clientHeight rounds up", () => {
-    const { shell, button, data } = displayFixture()
+    const { doc, shell, button, slot, data } = displayFixture()
+    Object.assign(doc, {
+      elementFromPoint: (_x: number, y: number) => (y < 123.75 ? slot : shell),
+    })
     Object.assign(shell.style, { contain: "layout paint" })
     shell.clientHeight = 124
     vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
@@ -251,6 +362,7 @@ describe("private discovery in keyboard help", () => {
     expect(data().shownToday).toBe(0)
     click(button)
     Object.assign(shell.style, { contain: "layout" })
+    Object.assign(doc, { elementFromPoint: () => slot })
     click(button)
     expect(data().shownToday).toBe(1)
   })

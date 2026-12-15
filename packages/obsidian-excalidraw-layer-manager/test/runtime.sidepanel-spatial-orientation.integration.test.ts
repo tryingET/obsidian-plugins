@@ -12,6 +12,7 @@ import {
   getContentRoot,
   getInteractiveRows,
   makeSidepanelTab,
+  stubHintPresentation,
 } from "./sidepanelTestHarness.js"
 
 const findElements = (
@@ -406,6 +407,7 @@ describe("LayerManager spatial orientation integration (AK10759)", () => {
         width: 280,
       })
       Object.assign(slot, { clientHeight: 28, clientWidth: 240 })
+      stubHintPresentation(slot)
       button.click()
       expect(slot.parentElement.getAttribute("class")).toBe("lmx-studio")
       const measured = vi.spyOn(slot, "getBoundingClientRect")
