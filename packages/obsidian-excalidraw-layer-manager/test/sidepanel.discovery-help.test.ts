@@ -64,7 +64,157 @@ function fixture(policy = new ShortcutDiscovery(new DiscoveryStore(), () => 10))
   }
 }
 
+// M9 F3: a positive layout box and checkVisibility() despite clipping outside Studio.
+function displayFixture(policy?: ShortcutDiscovery) {
+  const ui = fixture(policy)
+  const { doc, panel, slot } = ui
+  const shell = doc.createElement("div")
+  const wrapper = shell.appendChild(doc.createElement("div"))
+  wrapper.appendChild(panel)
+  Object.assign(shell, { clientHeight: 700, clientWidth: 460 })
+  Object.assign(wrapper, { clientHeight: 240, clientWidth: 280 })
+  Object.assign(wrapper.style, { overflowY: "auto" })
+  Object.assign(doc.defaultView, {
+    innerWidth: 460,
+    innerHeight: 700,
+    getComputedStyle: (element: FakeDomElement) => element.style,
+  })
+  Object.assign(slot, { checkVisibility: () => true })
+  vi.spyOn(slot, "getBoundingClientRect").mockReturnValue({
+    left: 12,
+    right: 252,
+    top: 89,
+    bottom: 124,
+    width: 240,
+    height: 35,
+  })
+  return { ...ui, shell, wrapper }
+}
+
 describe("private discovery in keyboard help", () => {
+  it.each([
+    ["introduce", "shell"],
+    ["remind", "shell"],
+    ["introduce", "soft keyboard"],
+    ["remind", "soft keyboard"],
+  ] as const)("charges %s only on a fresh opening after the %s clip clears", (kind, clip) => {
+    let day = 10
+    let saved: unknown = null
+    const saveLocalStorage = vi.fn((_key: string, value: unknown) => {
+      saved = structuredClone(value)
+    })
+    const store = new DiscoveryStore({ loadLocalStorage: () => saved, saveLocalStorage })
+    const policy = new ShortcutDiscovery(store, () => day)
+    if (kind === "remind") {
+      for (let i = 0; i < 3; i++) policy.confirmed("canvas.follow")
+      expect(saved).toMatchObject({ features: { "canvas.follow": { due_day: 24, reminders: 0 } } })
+      saveLocalStorage.mockClear()
+    }
+    const { doc, shell, button, slot, help, text, data } = displayFixture(policy)
+    const viewport = { offsetTop: 0, offsetLeft: 0, width: 460, height: 700 }
+    if (clip === "shell") {
+      Object.assign(shell.style, { overflowX: "hidden", overflowY: "hidden" })
+      shell.clientHeight = 65
+    } else {
+      // Only the visual viewport shrinks; the layout viewport still fits the whole hint.
+      viewport.height = 123
+      Object.assign(doc.defaultView, { visualViewport: viewport })
+    }
+    const before = data()
+    day = 24
+    click(button)
+    expect(saveLocalStorage).not.toHaveBeenCalled()
+    expect(data()).toStrictEqual(before)
+    expect(slot).toMatchObject({ hidden: true, textContent: "" })
+
+    day = 30
+    shell.clientHeight = 700
+    viewport.height = 700
+    help.restoreFocus()
+    expect(slot).toMatchObject({ hidden: true })
+    expect(saveLocalStorage).not.toHaveBeenCalled()
+    click(button)
+    click(button)
+    help.restoreFocus()
+    expect(slot).toMatchObject({ hidden: false })
+    expect(slot.textContent).toContain(text(kind))
+    expect(saveLocalStorage).toHaveBeenCalledTimes(1)
+    expect(saved).toStrictEqual(data())
+    expect(saved).toMatchObject({
+      shownToday: 1,
+      lastDay: 30,
+      features: {
+        "canvas.follow":
+          kind === "remind"
+            ? { introductions: 0, reminders: 1, due_day: 75 }
+            : { introductions: 1, reminders: 0, due_day: null },
+      },
+    })
+  })
+
+  it("respects the clipping axis and client area, not non-clipping or border boxes", () => {
+    const { shell, wrapper, button, slot, data } = displayFixture()
+    Object.assign(shell.style, { overflowX: "clip", overflowY: "visible" })
+    Object.assign(shell, { clientLeft: 1, clientWidth: 250, clientHeight: 65 })
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      left: 0,
+      bottom: 65,
+      right: 254,
+      height: 65,
+      width: 254,
+    })
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    shell.clientWidth = 251
+    wrapper.clientHeight = 123
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    wrapper.clientHeight = 124
+    click(button)
+    expect(slot).toMatchObject({ hidden: false })
+    expect(data().shownToday).toBe(1)
+  })
+
+  it("rejects a partial paint clip even when clientHeight rounds up", () => {
+    const { shell, button, data } = displayFixture()
+    Object.assign(shell.style, { contain: "layout paint" })
+    shell.clientHeight = 124
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      left: 0,
+      bottom: 123.75,
+      right: 460,
+      height: 123.75,
+      width: 460,
+    })
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    Object.assign(shell.style, { contain: "layout" })
+    click(button)
+    expect(data().shownToday).toBe(1)
+  })
+
+  it("intersects an offset visual viewport with layout bounds in client coordinates", () => {
+    const { doc, button, data } = displayFixture()
+    const viewport = { offsetTop: 90, offsetLeft: 12, width: 240, height: 35 }
+    Object.assign(doc.defaultView, { visualViewport: viewport })
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    viewport.offsetTop = 89
+    Object.assign(doc.defaultView, { innerWidth: 251 })
+    click(button)
+    expect(data().shownToday).toBe(0)
+    click(button)
+    Object.assign(doc.defaultView, { innerWidth: 460 })
+    click(button)
+    expect(data().shownToday).toBe(1)
+  })
+
   it("spends only on trusted visible expansion, never hidden, scrolled, clipped, repeated or refreshed", () => {
     const { policy, doc, button, panel, help, slot, available } = fixture()
     const open = vi.spyOn(policy, "open")

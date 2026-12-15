@@ -19,16 +19,43 @@ function visible(slot: HTMLElement, panel: HTMLElement): boolean {
   )
     return false
   const rect = slot.getBoundingClientRect()
-  const box = panel.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0)) return false
+
+  // Client rects are layout-relative. A keyboard or zoom can shrink or shift the visible area.
   const view = doc.defaultView
-  return (
-    rect.width > 0 &&
-    rect.height > 0 &&
-    rect.top >= Math.max(0, box.top) &&
-    rect.bottom <= Math.min(box.bottom, view?.innerHeight ?? box.bottom) &&
-    rect.left >= Math.max(0, box.left) &&
-    rect.right <= Math.min(box.right, view?.innerWidth ?? box.right)
-  )
+  const viewport = view?.visualViewport
+  const box = panel.getBoundingClientRect()
+  let left = Math.max(box.left, 0, viewport?.offsetLeft ?? 0)
+  let top = Math.max(box.top, 0, viewport?.offsetTop ?? 0)
+  let right = Math.min(box.right, view?.innerWidth ?? box.right)
+  let bottom = Math.min(box.bottom, view?.innerHeight ?? box.bottom)
+  if (viewport) {
+    right = Math.min(right, viewport.offsetLeft + viewport.width)
+    bottom = Math.min(bottom, viewport.offsetTop + viewport.height)
+  }
+
+  // checkVisibility doesn't test overflow. Intersect only clipped axes, excluding borders and scrollbars.
+  for (let node: HTMLElement | null = panel; node; node = node.parentElement) {
+    const style = view?.getComputedStyle?.(node)
+    if (!style) continue
+    const paint = /\b(paint|strict|content)\b/.test(style.contain)
+    const clipX = paint || (style.overflowX && style.overflowX !== "visible")
+    const clipY = paint || (style.overflowY && style.overflowY !== "visible")
+    if (!clipX && !clipY) continue
+    // Integer client dimensions can round up past the fractional border box.
+    const bounds = node === panel ? box : node.getBoundingClientRect()
+    if (clipX) {
+      const x = bounds.left + (node.clientLeft ?? 0)
+      left = Math.max(left, x)
+      right = Math.min(right, bounds.right, x + node.clientWidth)
+    }
+    if (clipY) {
+      const y = bounds.top + (node.clientTop ?? 0)
+      top = Math.max(top, y)
+      bottom = Math.min(bottom, bounds.bottom, y + node.clientHeight)
+    }
+  }
+  return rect.left >= left && rect.top >= top && rect.right <= right && rect.bottom <= bottom
 }
 
 export function renderShortcutHints(
