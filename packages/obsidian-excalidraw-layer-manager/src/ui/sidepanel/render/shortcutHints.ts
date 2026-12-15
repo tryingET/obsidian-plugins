@@ -38,21 +38,26 @@ function visible(slot: HTMLElement, panel: HTMLElement): boolean {
   for (let node: HTMLElement | null = panel; node; node = node.parentElement) {
     const style = view?.getComputedStyle?.(node)
     if (!style) continue
-    const paint = /\b(paint|strict|content)\b/.test(style.contain)
+    // content-visibility:auto implies paint containment even when contain computes to none.
+    const paint =
+      style.contentVisibility === "auto" || /\b(paint|strict|content)\b/.test(style.contain)
     const clipX = paint || (style.overflowX && style.overflowX !== "visible")
     const clipY = paint || (style.overflowY && style.overflowY !== "visible")
     if (!clipX && !clipY) continue
-    // Integer client dimensions can round up past the fractional border box.
+    // Rects include ancestor scaling; client and offset metrics do not. Map the
+    // padding box into the measured border box, capping integer rounding there.
     const bounds = node === panel ? box : node.getBoundingClientRect()
     if (clipX) {
-      const x = bounds.left + (node.clientLeft ?? 0)
+      const scale = node.offsetWidth ? bounds.width / node.offsetWidth : 1
+      const x = bounds.left + (node.clientLeft ?? 0) * scale
       left = Math.max(left, x)
-      right = Math.min(right, bounds.right, x + node.clientWidth)
+      right = Math.min(right, bounds.right, x + node.clientWidth * scale)
     }
     if (clipY) {
-      const y = bounds.top + (node.clientTop ?? 0)
+      const scale = node.offsetHeight ? bounds.height / node.offsetHeight : 1
+      const y = bounds.top + (node.clientTop ?? 0) * scale
       top = Math.max(top, y)
-      bottom = Math.min(bottom, bounds.bottom, y + node.clientHeight)
+      bottom = Math.min(bottom, bounds.bottom, y + node.clientHeight * scale)
     }
   }
   return rect.left >= left && rect.top >= top && rect.right <= right && rect.bottom <= bottom

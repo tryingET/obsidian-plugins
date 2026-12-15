@@ -95,6 +95,10 @@ describe("private discovery in keyboard help", () => {
   it.each([
     ["introduce", "shell"],
     ["remind", "shell"],
+    ["introduce", "auto paint"],
+    ["remind", "auto paint"],
+    ["introduce", "scaled shell"],
+    ["remind", "scaled shell"],
     ["introduce", "soft keyboard"],
     ["remind", "soft keyboard"],
   ] as const)("charges %s only on a fresh opening after the %s clip clears", (kind, clip) => {
@@ -111,10 +115,35 @@ describe("private discovery in keyboard help", () => {
     }
     const { doc, shell, button, slot, help, text, data } = displayFixture(policy)
     const viewport = { offsetTop: 0, offsetLeft: 0, width: 460, height: 700 }
-    if (clip === "shell") {
-      Object.assign(shell.style, { overflowX: "hidden", overflowY: "hidden" })
-    } else {
+    if (clip === "soft keyboard") {
       Object.assign(doc.defaultView, { visualViewport: viewport })
+    } else if (clip === "auto paint") {
+      Object.assign(shell.style, {
+        contentVisibility: "auto",
+        contain: "none",
+        overflowX: "visible",
+        overflowY: "visible",
+      })
+    } else {
+      Object.assign(shell.style, { overflowX: "hidden", overflowY: "hidden" })
+    }
+    if (clip === "scaled shell") {
+      // H7: scale(.5) includes an 80px bottom border. At 65px, paint ends at
+      // y=32.5 but the border box reaches 72.5, beyond the entire note.
+      Object.defineProperty(shell, "offsetHeight", { get: () => shell.clientHeight + 80 })
+      Object.assign(shell, { offsetWidth: 460 })
+      vi.spyOn(shell, "getBoundingClientRect").mockImplementation(() => {
+        const height = (shell.clientHeight + 80) / 2
+        return { top: 0, left: 0, bottom: height, right: 230, width: 230, height }
+      })
+      vi.mocked(slot.getBoundingClientRect).mockReturnValue({
+        left: 6,
+        right: 126,
+        top: 44.5,
+        bottom: 62,
+        width: 120,
+        height: 17.5,
+      })
     }
     const openings =
       kind === "remind"
@@ -128,8 +157,9 @@ describe("private discovery in keyboard help", () => {
       saveLocalStorage.mockClear()
       const before = data()
       day = clipped
-      if (clip === "shell") shell.clientHeight = 65
-      else viewport.height = 123 // The layout viewport still fits the whole hint.
+      // The layout viewport still fits the whole hint.
+      if (clip === "soft keyboard") viewport.height = 123
+      else shell.clientHeight = 65
       click(button)
       expect(saveLocalStorage).not.toHaveBeenCalled()
       expect(data()).toStrictEqual(before)
@@ -182,6 +212,26 @@ describe("private discovery in keyboard help", () => {
     wrapper.clientHeight = 124
     click(button)
     expect(slot).toMatchObject({ hidden: false })
+    expect(data().shownToday).toBe(1)
+  })
+
+  it("scales the client inset and extent together on a horizontal clip", () => {
+    const { shell, button, data } = displayFixture()
+    Object.assign(shell.style, { overflowX: "clip", overflowY: "visible" })
+    Object.assign(shell, { offsetWidth: 600, clientLeft: 24, clientWidth: 479 })
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 300,
+      top: 0,
+      bottom: 700,
+      width: 300,
+      height: 700,
+    })
+    click(button)
+    expect(data().shownToday).toBe(0) // Client x=12..251.5, note x=12..252.
+    click(button)
+    shell.clientWidth = 480
+    click(button)
     expect(data().shownToday).toBe(1)
   })
 
