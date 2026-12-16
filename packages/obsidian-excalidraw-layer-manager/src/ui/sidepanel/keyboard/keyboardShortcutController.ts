@@ -8,7 +8,14 @@ import {
   resolveExplicitSelectionNodeIds,
   resolveFocusedNodeStructuralMove,
 } from "../selection/structuralMoveSelection.js"
+import { isFeatureAvailable, type TreeShortcut, treeShortcuts } from "./featureRegistry.js"
+import {
+  lookupShortcut,
+  type ShortcutDiagnostic,
+  type ShortcutQuery,
+} from "./keyboardDiagnostics.js"
 import { traceKeyboardEventIfRelevant } from "./layerManagerKeyboardEventFlightRecorder.js"
+import type { LocalBindings } from "./localBindings.js"
 
 export interface KeyboardShortcutContext {
   readonly actions: LayerManagerUiActions
@@ -50,10 +57,6 @@ const claimHandledKeyboardEvent = (event: KeyboardEvent): void => {
   ;(event as KeyboardEvent & { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.()
 }
 
-const normalizeKeyboardKey = (key: string): string => {
-  return key.length === 1 ? key.toLowerCase() : key
-}
-
 const findVisibleNodeIndex = (nodes: readonly LayerNode[], targetId: string | null): number => {
   if (!targetId) {
     return -1
@@ -68,13 +71,8 @@ const findVisibleNodeIndex = (nodes: readonly LayerNode[], targetId: string | nu
   return -1
 }
 
-const isSpaceShortcutEvent = (event: KeyboardEvent): boolean => {
-  return (
-    event.code === "Space" || event.key === " " || event.key === "Space" || event.key === "Spacebar"
-  )
-}
-
 interface SidepanelKeyboardShortcutControllerHost {
+  readonly bindings?: LocalBindings
   getKeyboardContext: () => KeyboardShortcutContext | null
   resolveKeyboardContext: (context: KeyboardShortcutContext) => KeyboardShortcutContext
 
@@ -115,9 +113,9 @@ interface SidepanelKeyboardShortcutControllerHost {
     context: KeyboardShortcutContext,
   ) => Promise<void>
   focusSelectionInDrawing?: (context: KeyboardShortcutContext) => Promise<void>
-  toggleSelectionPreview?: () => void
-  toggleBoardLocator?: () => void
-  toggleFollowOnCanvas?: () => void
+  toggleSelectionPreview?: (event: KeyboardEvent) => void
+  toggleBoardLocator?: (event: KeyboardEvent) => void
+  toggleFollowOnCanvas?: (event: KeyboardEvent) => void
   revealSelectionInTree?: () => void
   focusRowFilterInput?: () => boolean
 
@@ -141,6 +139,15 @@ export class SidepanelKeyboardShortcutController {
 
   constructor(host: SidepanelKeyboardShortcutControllerHost) {
     this.#host = host
+  }
+
+  inspectShortcut(chord: ShortcutQuery): ShortcutDiagnostic {
+    const context = this.#host.getKeyboardContext()
+    return lookupShortcut(
+      chord,
+      context && { host: this.#host, actions: context.actions },
+      this.#host.bindings?.overrides,
+    )
   }
 
   handleContentKeydown(event: KeyboardEvent): void {
@@ -180,34 +187,14 @@ export class SidepanelKeyboardShortcutController {
       return
     }
 
-    const normalizedKey = normalizeKeyboardKey(event.key)
-    const hasToggleModifier = event.ctrlKey || event.metaKey
-    if (this.shouldIgnoreKeydown(event, normalizedKey, hasToggleModifier)) {
-      return
-    }
+    const candidates = treeShortcuts(event, this.#host.bindings?.overrides)
+    if (this.shouldIgnoreKeydown(event, candidates.length > 0)) return
 
     const context = this.#host.resolveKeyboardContext(baseContext)
-    if (this.handleAltQuickMoveShortcut(event, context)) {
-      return
-    }
-
-    if (this.handleAltStructuralMoveShortcut(event, context)) {
-      return
-    }
-
-    if (this.handleAltReorderShortcut(event, context)) {
-      return
-    }
-
-    if (this.handleNavigationShortcut(event, context)) {
-      return
-    }
-
-    if (this.handleSelectionAliasShortcut(event, context, normalizedKey, hasToggleModifier)) {
-      return
-    }
-
-    this.handleMutationShortcut(event, context, normalizedKey)
+    const shortcut = candidates.find(({ feature }) =>
+      isFeatureAvailable(feature, { context: "tree", host: this.#host, actions: context.actions }),
+    )
+    if (shortcut) this.dispatchShortcut(event, context, shortcut)
   }
 
   private resolveTargetTagName(target: EventTarget | null): string | null {
@@ -226,11 +213,7 @@ export class SidepanelKeyboardShortcutController {
     })
   }
 
-  private shouldIgnoreKeydown(
-    event: KeyboardEvent,
-    normalizedKey: string,
-    hasToggleModifier: boolean,
-  ): boolean {
+  private shouldIgnoreKeydown(event: KeyboardEvent, matched: boolean): boolean {
     if (this.#host.isTextInputTarget(event.target)) {
       this.traceIgnoredKeydown(event, "textInputTarget")
       return true
@@ -246,26 +229,17 @@ export class SidepanelKeyboardShortcutController {
       return true
     }
 
-    if (
-      event.altKey &&
-      !this.isAltReorderShortcut(event) &&
-      !this.isAltQuickMoveShortcut(event) &&
-      !this.isAltStructuralMoveShortcut(event)
-    ) {
+    if (!matched && event.altKey) {
       this.traceIgnoredKeydown(event, "altShortcutNotAuthorized")
       return true
     }
 
-    if (hasToggleModifier && !this.isSelectionAliasShortcut(event, normalizedKey)) {
+    if (!matched && (event.ctrlKey || event.metaKey)) {
       this.traceIgnoredKeydown(event, "modifierShortcutNotAuthorized")
       return true
     }
 
     return false
-  }
-
-  private isSelectionAliasShortcut(event: KeyboardEvent, normalizedKey: string): boolean {
-    return isSpaceShortcutEvent(event) || normalizedKey === "n" || normalizedKey === "m"
   }
 
   private isAltModifierStateKey(event: KeyboardEvent): boolean {
@@ -276,308 +250,185 @@ export class SidepanelKeyboardShortcutController {
     return event.key === "Alt" || event.code === "AltLeft" || event.code === "AltRight"
   }
 
-  private resolveAltQuickMoveDigit(event: KeyboardEvent): number | null {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return null
-    }
-
-    if (typeof event.code === "string") {
-      const match = /^Digit([0-9])$/.exec(event.code)
-      if (match) {
-        return Number(match[1])
-      }
-    }
-
-    return /^[0-9]$/.test(event.key) ? Number(event.key) : null
-  }
-
-  private isAltQuickMoveShortcut(event: KeyboardEvent): boolean {
-    return this.resolveAltQuickMoveDigit(event) !== null
-  }
-
-  private resolveAltStructuralMoveDirection(event: KeyboardEvent): "in" | "out" | null {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return null
-    }
-
-    if (event.code === "BracketLeft" || event.key === "[") {
-      return "out"
-    }
-
-    if (event.code === "BracketRight" || event.key === "]") {
-      return "in"
-    }
-
-    return null
-  }
-
-  private isAltStructuralMoveShortcut(event: KeyboardEvent): boolean {
-    return this.resolveAltStructuralMoveDirection(event) !== null
-  }
-
-  private isAltReorderShortcut(event: KeyboardEvent): boolean {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return false
-    }
-
-    return event.key === "ArrowUp" || event.key === "ArrowDown"
-  }
-
   private claimKeyboardShortcut(event: KeyboardEvent): void {
     this.#host.suppressTransientFocusOut()
     claimHandledKeyboardEvent(event)
-  }
-
-  private handleAltQuickMoveShortcut(
-    event: KeyboardEvent,
-    context: KeyboardShortcutContext,
-  ): boolean {
-    const digit = this.resolveAltQuickMoveDigit(event)
-    if (digit === null || !this.#host.runNumberedQuickMoveDestination) {
-      return false
-    }
-
-    return this.runClaimedKeyboardUiAction(
-      event,
-      "Keyboard move failed",
-      () => this.#host.runNumberedQuickMoveDestination?.(digit, context) ?? Promise.resolve(),
-    )
-  }
-
-  private handleAltStructuralMoveShortcut(
-    event: KeyboardEvent,
-    context: KeyboardShortcutContext,
-  ): boolean {
-    const direction = this.resolveAltStructuralMoveDirection(event)
-    if (!direction || !this.#host.runAltStructuralMove) {
-      return false
-    }
-
-    traceKeyboardEventIfRelevant("controller:alt-structural-move", event, {
-      direction,
-      focusedNodeId: this.#host.getFocusedNodeId(),
-    })
-    return this.runClaimedKeyboardUiAction(
-      event,
-      direction === "in" ? "Keyboard move into group failed" : "Keyboard move out of group failed",
-      () => this.#host.runAltStructuralMove?.(direction, context) ?? Promise.resolve(),
-    )
-  }
-
-  private handleAltReorderShortcut(
-    event: KeyboardEvent,
-    context: KeyboardShortcutContext,
-  ): boolean {
-    if (!this.isAltReorderShortcut(event)) {
-      return false
-    }
-
-    const mode: ReorderMode = event.key === "ArrowUp" ? "forward" : "backward"
-    return this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
-      this.runKeyboardReorder(context, mode),
-    )
-  }
-
-  private handleNavigationShortcut(
-    event: KeyboardEvent,
-    context: KeyboardShortcutContext,
-  ): boolean {
-    switch (event.key) {
-      case "ArrowDown":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey) {
-          this.extendSelectionWithKeyboard(context, 1)
-        } else {
-          this.moveFocusedNode(context, 1)
-        }
-        return true
-      case "ArrowUp":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey) {
-          this.extendSelectionWithKeyboard(context, -1)
-        } else {
-          this.moveFocusedNode(context, -1)
-        }
-        return true
-      case "Home":
-        this.claimKeyboardShortcut(event)
-        this.moveFocusedNodeToBoundary(context, "start")
-        return true
-      case "End":
-        this.claimKeyboardShortcut(event)
-        this.moveFocusedNodeToBoundary(context, "end")
-        return true
-      case "PageDown":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey) {
-          this.extendSelectionByPage(context, 1)
-        } else {
-          this.moveFocusedNodeByPage(context, 1)
-        }
-        return true
-      case "PageUp":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey) {
-          this.extendSelectionByPage(context, -1)
-        } else {
-          this.moveFocusedNodeByPage(context, -1)
-        }
-        return true
-      case "ArrowRight":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey && context.actions.expandAll) {
-          context.actions.expandAll()
-        } else {
-          this.handleArrowRight(context)
-        }
-        return true
-      case "ArrowLeft":
-        this.claimKeyboardShortcut(event)
-        if (event.shiftKey && context.actions.collapseAll) {
-          context.actions.collapseAll()
-        } else {
-          this.handleArrowLeft(context)
-        }
-        return true
-      default:
-        return false
-    }
-  }
-
-  private handleSelectionAliasShortcut(
-    event: KeyboardEvent,
-    context: KeyboardShortcutContext,
-    normalizedKey: string,
-    hasToggleModifier: boolean,
-  ): boolean {
-    if (!this.isSelectionAliasShortcut(event, normalizedKey)) {
-      return false
-    }
-
-    this.claimKeyboardShortcut(event)
-    if (event.shiftKey) {
-      traceKeyboardEventIfRelevant("controller:selection-alias", event, {
-        action: "rangeAdd",
-      })
-      this.selectVisibleRangeToFocusedNode(context, hasToggleModifier)
-      return true
-    }
-
-    if (hasToggleModifier) {
-      traceKeyboardEventIfRelevant("controller:selection-alias", event, {
-        action: "toggleFocusedNodeSelection",
-      })
-      this.toggleFocusedNodeSelection(context)
-      return true
-    }
-
-    this.selectFocusedNodeLikePlainClick(context)
-    return true
   }
 
   private runClaimedKeyboardUiAction(
     event: KeyboardEvent,
     fallbackMessage: string,
     action: () => Promise<void>,
-  ): boolean {
+  ): void {
     this.claimKeyboardShortcut(event)
     this.#host.runUiAction(action, fallbackMessage)
-    return true
   }
 
-  private handleMutationShortcut(
+  private dispatchShortcut(
     event: KeyboardEvent,
     context: KeyboardShortcutContext,
-    normalizedKey: string,
-  ): boolean {
-    if (event.key === "Enter") {
-      return this.runClaimedKeyboardUiAction(event, "Keyboard rename failed", () =>
-        this.runKeyboardRenameFocused(context),
-      )
-    }
-
-    if (event.key === "Delete" || event.key === "Backspace") {
-      return this.runClaimedKeyboardUiAction(event, "Keyboard delete failed", () =>
-        this.runKeyboardDeleteSelectionOrFocused(context),
-      )
-    }
-
-    if (event.key === "/" && !event.shiftKey && this.#host.focusRowFilterInput) {
-      if (this.#host.focusRowFilterInput()) {
+    shortcut: TreeShortcut,
+  ): void {
+    const id = shortcut.feature.id
+    switch (id) {
+      case "focus.previous":
+      case "focus.next":
         this.claimKeyboardShortcut(event)
-        return true
+        this.moveFocusedNode(context, id === "focus.previous" ? -1 : 1)
+        break
+      case "select.previous":
+      case "select.next":
+        this.claimKeyboardShortcut(event)
+        this.extendSelectionWithKeyboard(context, id === "select.previous" ? -1 : 1)
+        break
+      case "focus.first":
+      case "focus.last":
+        this.claimKeyboardShortcut(event)
+        this.moveFocusedNodeToBoundary(context, id === "focus.first" ? "start" : "end")
+        break
+      case "focus.pageUp":
+      case "focus.pageDown":
+        this.claimKeyboardShortcut(event)
+        this.moveFocusedNodeByPage(context, id === "focus.pageUp" ? -1 : 1)
+        break
+      case "select.pageUp":
+      case "select.pageDown":
+        this.claimKeyboardShortcut(event)
+        this.extendSelectionByPage(context, id === "select.pageUp" ? -1 : 1)
+        break
+      case "tree.expandAll":
+        this.claimKeyboardShortcut(event)
+        context.actions.expandAll?.()
+        break
+      case "tree.collapseAll":
+        this.claimKeyboardShortcut(event)
+        context.actions.collapseAll?.()
+        break
+      case "tree.expand":
+        this.claimKeyboardShortcut(event)
+        this.handleArrowRight(context)
+        break
+      case "tree.collapse":
+        this.claimKeyboardShortcut(event)
+        this.handleArrowLeft(context)
+        break
+      case "select.range":
+      case "select.addRange":
+        this.claimKeyboardShortcut(event)
+        traceKeyboardEventIfRelevant("controller:selection-alias", event, { action: "rangeAdd" })
+        this.selectVisibleRangeToFocusedNode(context, id === "select.addRange")
+        break
+      case "select.toggle":
+        this.claimKeyboardShortcut(event)
+        traceKeyboardEventIfRelevant("controller:selection-alias", event, {
+          action: "toggleFocusedNodeSelection",
+        })
+        this.toggleFocusedNodeSelection(context)
+        break
+      case "select.row":
+        this.claimKeyboardShortcut(event)
+        this.selectFocusedNodeLikePlainClick(context)
+        break
+      case "move.root":
+      case "move.destination": {
+        const digit = Number(shortcut.binding.key)
+        this.runClaimedKeyboardUiAction(
+          event,
+          "Keyboard move failed",
+          () => this.#host.runNumberedQuickMoveDestination?.(digit, context) ?? Promise.resolve(),
+        )
+        break
       }
-      return false
-    }
-
-    switch (normalizedKey) {
-      case "v":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard visibility toggle failed", () =>
+      case "move.in":
+      case "move.out": {
+        const direction = id === "move.in" ? "in" : "out"
+        traceKeyboardEventIfRelevant("controller:alt-structural-move", event, {
+          direction,
+          focusedNodeId: this.#host.getFocusedNodeId(),
+        })
+        this.runClaimedKeyboardUiAction(
+          event,
+          direction === "in"
+            ? "Keyboard move into group failed"
+            : "Keyboard move out of group failed",
+          () => this.#host.runAltStructuralMove?.(direction, context) ?? Promise.resolve(),
+        )
+        break
+      }
+      case "order.forward":
+      case "order.backward":
+      case "order.front":
+      case "order.back": {
+        const mode = {
+          "order.forward": "forward",
+          "order.backward": "backward",
+          "order.front": "front",
+          "order.back": "back",
+        } as const
+        this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
+          this.runKeyboardReorder(context, mode[id]),
+        )
+        break
+      }
+      case "layer.rename":
+        this.runClaimedKeyboardUiAction(event, "Keyboard rename failed", () =>
+          this.runKeyboardRenameFocused(context),
+        )
+        break
+      case "layer.delete":
+        this.runClaimedKeyboardUiAction(event, "Keyboard delete failed", () =>
+          this.runKeyboardDeleteSelectionOrFocused(context),
+        )
+        break
+      case "filter.focus":
+        if (this.#host.focusRowFilterInput?.()) this.claimKeyboardShortcut(event)
+        return
+      case "layer.visibility":
+        this.runClaimedKeyboardUiAction(event, "Keyboard visibility toggle failed", () =>
           this.runKeyboardToggleVisibility(context),
         )
-      case "l":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard lock toggle failed", () =>
+        break
+      case "layer.lock":
+        this.runClaimedKeyboardUiAction(event, "Keyboard lock toggle failed", () =>
           this.runKeyboardToggleLock(context),
         )
-      case "z":
-        if (event.shiftKey) {
-          if (!this.#host.toggleFollowOnCanvas) {
-            return false
-          }
-          if (!event.repeat) {
-            this.claimKeyboardShortcut(event)
-            this.#host.toggleFollowOnCanvas()
-          }
-          return true
-        }
-        if (!this.#host.focusSelectionInDrawing) {
-          return false
-        }
-        return this.runClaimedKeyboardUiAction(
+        break
+      case "canvas.follow":
+        if (event.repeat) return
+        this.claimKeyboardShortcut(event)
+        this.#host.toggleFollowOnCanvas?.(event)
+        break
+      case "canvas.fit":
+        this.runClaimedKeyboardUiAction(
           event,
           "Focus in drawing failed",
           () => this.#host.focusSelectionInDrawing?.(context) ?? Promise.resolve(),
         )
-      case "s":
-        if (event.shiftKey || !this.#host.revealSelectionInTree) {
-          return false
-        }
+        break
+      case "tree.reveal":
         this.claimKeyboardShortcut(event)
-        this.#host.revealSelectionInTree()
-        return true
-      case "p":
-        if (event.shiftKey) {
-          if (!this.#host.toggleBoardLocator) {
-            return false
-          }
-          this.claimKeyboardShortcut(event)
-          this.#host.toggleBoardLocator()
-          return true
-        }
-        if (!this.#host.toggleSelectionPreview) {
-          return false
-        }
+        this.#host.revealSelectionInTree?.()
+        break
+      case "preview.selection":
         this.claimKeyboardShortcut(event)
-        this.#host.toggleSelectionPreview()
-        return true
-      case "f":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
-          this.runKeyboardReorder(context, event.shiftKey ? "front" : "forward"),
-        )
-      case "b":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard reorder failed", () =>
-          this.runKeyboardReorder(context, event.shiftKey ? "back" : "backward"),
-        )
-      case "g":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard grouping failed", () =>
+        this.#host.toggleSelectionPreview?.(event)
+        break
+      case "preview.locator":
+        this.claimKeyboardShortcut(event)
+        this.#host.toggleBoardLocator?.(event)
+        break
+      case "group.create":
+        this.runClaimedKeyboardUiAction(event, "Keyboard grouping failed", () =>
           this.runKeyboardGroupSelection(context),
         )
-      case "u":
-        return this.runClaimedKeyboardUiAction(event, "Keyboard move out of group failed", () =>
+        break
+      case "group.toRoot":
+        this.runClaimedKeyboardUiAction(event, "Keyboard move out of group failed", () =>
           this.runKeyboardUngroupLike(context),
         )
+        break
       default:
-        return false
+        id satisfies never
     }
   }
 

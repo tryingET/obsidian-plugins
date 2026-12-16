@@ -31,6 +31,175 @@ const SIDEPANEL_STYLESHEET_CSS = `
   color: var(--text-normal, inherit);
 }
 
+#lmx-sidepanel-content-root .lmx-studio:focus-visible,
+#lmx-sidepanel-content-root .lmx-studio :is(input, select, button, summary, ul, .lmx-sample):focus-visible {
+  outline: 2px solid var(--interactive-accent, currentColor);
+  outline-offset: 2px;
+}
+
+#lmx-sidepanel-content-root .lmx-studio [hidden] {
+  display: none !important;
+}
+
+#lmx-sidepanel-content-root .lmx-studio :is(button, select, input[type=search], summary) {
+  max-width: 100%;
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
+  font: inherit;
+}
+
+#lmx-sidepanel-content-root .lmx-studio :is(summary, fieldset label) {
+  cursor: pointer;
+  padding-block: 6px;
+}
+
+#lmx-sidepanel-content-root .lmx-studio h3 {
+  font-size: var(--font-ui-medium, 1.1em);
+  margin: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-studio :is(p, ul, .lmx-studio-line) {
+  margin: 4px 0;
+  padding: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-studio :is(li, .lmx-studio-line, .lmx-studio-caps) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+#lmx-sidepanel-content-root .lmx-studio input[type=search] {
+  flex: 1 1 9em;
+  min-width: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-studio li {
+  border-top: 1px solid var(--background-modifier-border, currentColor);
+  margin: 0;
+  padding: 7px 0;
+}
+
+#lmx-sidepanel-content-root .lmx-studio li > div {
+  flex: 1 1 11em;
+  min-width: 0;
+}
+
+#lmx-sidepanel-content-root .lmx-studio li > .lmx-studio-caps {
+  justify-content: flex-start;
+  flex-basis: 9em;
+}
+
+#lmx-sidepanel-content-root .lmx-studio .lmx-studio-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#lmx-sidepanel-content-root .lmx-studio kbd {
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--radius-s, 4px);
+  border: 1px solid var(--background-modifier-border-hover, currentColor);
+  border-bottom-width: 2px;
+  font: inherit;
+  font-family: var(--font-monospace, monospace);
+  color: var(--text-normal, inherit);
+  background: var(--background-secondary, transparent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#lmx-sidepanel-content-root .lmx-studio [data-available=false] kbd {
+  border-style: dashed;
+}
+
+#lmx-sidepanel-content-root .lmx-studio kbd[data-match=true],
+#lmx-sidepanel-content-root .lmx-studio input:checked + kbd {
+  font-weight: bold;
+  background: var(--background-modifier-active-hover, transparent);
+  border-color: var(--interactive-accent, currentColor);
+}
+
+#lmx-sidepanel-content-root .lmx-studio button[data-next=true] {
+  outline: 1px dashed currentColor;
+  font-weight: bold;
+}
+
+#lmx-sidepanel-content-root .lmx-studio button[aria-pressed=true] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample {
+  white-space: normal;
+  cursor: pointer;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border, currentColor);
+  border-radius: 4px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-maps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: end;
+  gap: 6px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-maps > div {
+  flex: 1 1 7em;
+  max-width: 14em;
+  min-width: 0;
+  text-align: center;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 2;
+  overflow: hidden;
+  background: var(--background-secondary, transparent);
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > * {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > span {
+  display: grid;
+  place-items: center;
+  border-radius: 20%;
+  font-size: min(1em, 9cqi);
+  line-height: 1;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > [data-focus=true] {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > [data-selected=true] {
+  font-weight: bold;
+  text-decoration: underline;
+  background: var(--interactive-accent, Highlight);
+  color: var(--text-on-accent, HighlightText);
+  outline-color: var(--text-normal, CanvasText);
+}
+
+#lmx-sidepanel-content-root .lmx-sample-map > div {
+  border-style: dashed;
+}
+
 #lmx-sidepanel-content-root .lmx-filter-controls {
   display: flex;
   align-items: center;

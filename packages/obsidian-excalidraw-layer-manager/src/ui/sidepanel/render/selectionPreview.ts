@@ -156,6 +156,15 @@ export class SidepanelSelectionPreview {
     return this.#enabled
   }
 
+  get locatorVisible(): boolean {
+    return (
+      !!this.#card &&
+      this.#card.style.display !== "none" &&
+      !!this.#locator.element &&
+      this.#locator.element.style.display !== "none"
+    )
+  }
+
   get locatorEnabled(): boolean {
     return this.#locatorEnabled
   }

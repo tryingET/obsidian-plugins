@@ -1,40 +1,107 @@
-const SHORTCUTS = [
-  "Keyboard shortcuts",
-  "↑/↓ focus rows",
-  "Shift+↑/↓ extend row selection",
-  "Home/End bounds",
-  "PgUp/PgDn page",
-  "Shift+PgUp/PgDn extend page",
-  "Space select/deselect row",
-  "Ctrl+Space toggle row",
-  "Shift+Space add range to selection",
-  "←/→ collapse/expand",
-  "Shift+←/→ collapse/expand all",
-  "V show/hide",
-  "L lock/unlock",
-  "Z focus selection in drawing (fits zoom)",
-  "Shift+Z toggle follow on canvas (keeps zoom)",
-  "S reveal selection in tree",
-  "P / Shift+P toggle preview / board locator",
-  "/ search rows",
-  "Enter rename",
-  "Del delete",
-  "Alt+↑/↓ nudge order",
-  "Alt+[ / ] out/in group",
-  "Alt+0 root",
-  "Alt+1..9 pick group",
-  "F/B reorder",
-  "Shift+F/B front/back",
-  "G/U structural",
-].join("\n")
+import {
+  type FeatureCopy,
+  type KeyboardFeature,
+  keyboardFeatures,
+  localShortcut,
+} from "../keyboard/featureRegistry.js"
+import { type KeyboardPairs, keyboardCopy } from "../keyboard/keyboardCopy.js"
+import {
+  lookupShortcut,
+  type ShortcutDiagnostic,
+  type ShortcutQuery,
+} from "../keyboard/keyboardDiagnostics.js"
+import { bindingLabels, type KeyboardPlatform, keyLabel } from "../keyboard/keyboardLabels.js"
+import type { LocalBindings } from "../keyboard/localBindings.js"
+import type { DiscoveryPort } from "./shortcutHints.js"
+import { renderShortcutStudio } from "./shortcutStudio.js"
+
+export interface KeyboardHelpCopy {
+  readonly diagnostic?: ReturnType<typeof keyboardCopy>["diagnostic"]
+  readonly studio?: ReturnType<typeof keyboardCopy>["studio"]
+  readonly searchTerms?: ReturnType<typeof keyboardCopy>["searchTerms"]
+  readonly title: string
+  readonly locale?: string
+  readonly commandCount?: (count: number) => string
+  readonly feature: (feature: KeyboardFeature) => FeatureCopy
+  readonly pairs?: KeyboardPairs
+}
+
+function shortcutLine(
+  feature: KeyboardFeature,
+  copy: FeatureCopy,
+  platform: KeyboardPlatform,
+): string {
+  const primary: string[] = []
+  const aliases: string[] = []
+  for (const binding of feature.bindings) {
+    const labels = bindingLabels(binding, platform)
+    if (
+      !primary.length ||
+      (binding.modifier === "plain" && feature.bindings[0]?.modifier === "plain")
+    ) {
+      primary.push(...labels.slice(0, 1))
+      aliases.push(...labels.slice(1))
+    } else aliases.push(...labels)
+  }
+  const suffix = aliases.length ? ` (${aliases.join(" / ")})` : ""
+  return `${primary.join(" / ")} ${copy.help}${suffix}`
+}
+
+function shortcutLines(
+  copy: KeyboardHelpCopy,
+  platform: KeyboardPlatform,
+  bindings?: LocalBindings,
+): string[] {
+  const features = keyboardFeatures.map(
+    (feature) => bindings?.overrides.get(feature.id)?.feature ?? feature,
+  )
+  const count = copy.commandCount?.(keyboardFeatures.length)
+  const lines = [count ? `${copy.title} (${count})` : copy.title]
+  for (let index = 0; index < keyboardFeatures.length; index++) {
+    const feature = features[index]
+    if (!feature) continue
+    const pair = copy.pairs?.[feature.id]
+    const next = features[index + 1]
+    const first = feature.bindings[0]
+    const second = next?.bindings[0]
+    // Compact only compatible neighbors; never hide a remapped key or an alias.
+    if (
+      pair &&
+      next?.id === pair.next &&
+      first &&
+      second &&
+      feature.bindings.length === 1 &&
+      next.bindings.length === 1 &&
+      first.modifier === second.modifier &&
+      (first.modifier === "plain" || first.modifier === "shift")
+    ) {
+      lines.push(
+        `${bindingLabels(first, platform)[0]}/${keyLabel(second.key, platform)} ${pair.help}`,
+      )
+      index++
+      continue
+    }
+    lines.push(shortcutLine(feature, copy.feature(feature), platform))
+  }
+  return lines
+}
 
 /** Owns transient help DOM; survives same-view refresh but never a mount/context reset. */
 export class SidepanelKeyboardHelp {
   #elements: { button: HTMLButtonElement; panel: HTMLDivElement } | null = null
   #restoreTarget: HTMLElement | null = null
   #unbind: (() => void) | null = null
+  #studio: ReturnType<typeof renderShortcutStudio> | null = null
 
-  constructor(private readonly id: string) {}
+  constructor(
+    private readonly id: string,
+    private readonly copy: KeyboardHelpCopy = keyboardCopy("en"),
+    private readonly platform: KeyboardPlatform = "generic",
+    private readonly inspect: (query: ShortcutQuery) => ShortcutDiagnostic = (query) =>
+      lookupShortcut(query, null),
+    private readonly discovery?: DiscoveryPort,
+    private readonly bindings?: LocalBindings,
+  ) {}
 
   hasFocus(): boolean {
     return (
@@ -64,6 +131,7 @@ export class SidepanelKeyboardHelp {
   }
 
   restoreFocus(): void {
+    if (this.#elements?.button.ariaExpanded === "true") this.#studio?.refresh()
     const target = this.#restoreTarget
     this.#restoreTarget = null
     if (target && this.ownsTarget(target)) target.focus({ preventScroll: true })
@@ -83,8 +151,9 @@ export class SidepanelKeyboardHelp {
     button.type = "button"
     button.id = `${this.id}-button`
     button.setAttribute?.("class", "lmx-help-btn")
-    button.title = "Keyboard shortcuts"
-    button.ariaLabel = "Keyboard shortcuts"
+    if (this.copy.locale) button.setAttribute("lang", this.copy.locale)
+    button.title = this.copy.title
+    button.ariaLabel = this.copy.title
     button.ariaExpanded = "false"
     button.setAttribute("aria-controls", `${this.id}-panel`)
     Object.assign(button.style, {
@@ -108,40 +177,69 @@ export class SidepanelKeyboardHelp {
 
     const panel = ownerDocument.createElement("div")
     panel.id = `${this.id}-panel`
+    if (this.copy.locale) panel.setAttribute("lang", this.copy.locale)
     panel.role = "region"
-    panel.ariaLabel = "Keyboard shortcuts"
+    panel.ariaLabel = this.copy.title
     panel.tabIndex = 0
-    panel.textContent = SHORTCUTS
+    const compact = () => shortcutLines(this.copy, this.platform, this.bindings).join("\n")
+    panel.textContent = compact()
+    // Studio moves this text node into a disclosure; never overwrite the live controls.
+    const plainText = panel.firstChild
+    const unsubscribe = this.bindings?.subscribe((changed) => {
+      if (plainText) plainText.textContent = compact()
+      this.#studio?.bindingsChanged(changed)
+    })
     Object.assign(panel.style, {
       display: "none",
       flexBasis: "100%",
       boxSizing: "border-box",
       width: "100%",
+      minWidth: "0",
+      overflowWrap: "anywhere",
       maxHeight: "min(320px, 45vh)",
       overflowY: "auto",
       padding: "8px 10px",
       border: "1px solid var(--background-modifier-border, rgba(120,120,120,0.18))",
       borderRadius: "6px",
-      background: "var(--background-primary, #fff)",
+      background: "var(--background-primary, transparent)",
       color: "var(--text-normal, inherit)",
-      fontSize: "11px",
+      fontSize: "var(--font-ui-small, 12px)",
       lineHeight: "1.45",
       whiteSpace: "pre-line",
     })
-    const setExpanded = (expanded: boolean): void => {
+    const setExpanded = (expanded: boolean, trusted = false): void => {
       button.ariaExpanded = String(expanded)
       panel.style.display = expanded ? "block" : "none"
+      if (expanded) {
+        this.#studio ??= renderShortcutStudio(
+          panel,
+          this.platform,
+          { ...keyboardCopy("en"), ...this.copy },
+          this.inspect,
+          this.discovery,
+          this.bindings,
+        )
+        this.#studio.open(trusted)
+        this.#studio.refresh()
+      }
     }
     const click = (event: MouseEvent): void => {
       event.stopPropagation()
-      setExpanded(button.ariaExpanded !== "true")
+      setExpanded(button.ariaExpanded !== "true", event.isTrusted)
     }
     const keydown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && button.ariaExpanded === "true") {
+      if (
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        localShortcut("help", event.key) === "help.close" &&
+        button.ariaExpanded === "true"
+      ) {
         event.preventDefault()
         setExpanded(false)
         button.focus({ preventScroll: true })
       }
+      // Holding Enter shouldn't generate repeated openings or spend hint slots.
+      if (event.target === button && event.key === "Enter" && event.repeat) event.preventDefault()
       // Preserve native button activation, Tab traversal and panel scrolling defaults.
       event.stopPropagation()
     }
@@ -154,6 +252,7 @@ export class SidepanelKeyboardHelp {
       element.addEventListener("keyup", isolate)
     }
     this.#unbind = () => {
+      unsubscribe?.()
       button.removeEventListener("click", click)
       for (const element of keyTargets) {
         element.removeEventListener("keydown", keydown)
@@ -166,6 +265,8 @@ export class SidepanelKeyboardHelp {
   }
 
   reset(): void {
+    this.#studio?.dispose()
+    this.#studio = null
     this.#unbind?.()
     this.#elements?.button.remove()
     this.#elements?.panel.remove()

@@ -1,0 +1,613 @@
+{
+  "contract": "ux-mastery-v1",
+  "defaults": {
+    "feature": "history.inspect",
+    "actor": "human",
+    "event": "opportunity",
+    "off": false,
+    "muted": []
+  },
+  "cases": [
+    {
+      "name": "Three distinct introductions, then practice without further hints",
+      "steps": [
+        {
+          "input": { "now_day": 7, "session": "a" },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 7, "session": "a" },
+          "expect": {
+            "hint": "none",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 7, "session": "b" },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 2,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 8, "session": "c" },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 3,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 9, "session": "d" },
+          "expect": {
+            "hint": "none",
+            "state": "introduced",
+            "introductions": 3,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 9, "session": "d", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 3,
+            "practices": 1,
+            "last_success_day": 9,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 9, "session": "e" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 3,
+            "practices": 1,
+            "last_success_day": 9,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 10, "session": "f", "event": "failure" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 3,
+            "practices": 1,
+            "last_success_day": 9,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 10, "session": "f", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 3,
+            "practices": 2,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 10, "session": "f", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 23, "session": "g" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 24, "session": "h" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 1,
+            "due_day": 69
+          }
+        },
+        {
+          "input": { "now_day": 24, "session": "h" },
+          "expect": {
+            "hint": "none",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 1,
+            "due_day": 69
+          }
+        },
+        {
+          "input": { "now_day": 68, "session": "i" },
+          "expect": {
+            "hint": "none",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 1,
+            "due_day": 69
+          }
+        },
+        {
+          "input": { "now_day": 69, "session": "j" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 159
+          }
+        },
+        {
+          "input": { "now_day": 158, "session": "k" },
+          "expect": {
+            "hint": "none",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 159
+          }
+        },
+        {
+          "input": { "now_day": 159, "session": "l" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 249
+          }
+        },
+        {
+          "input": { "now_day": 249, "session": "m" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 339
+          }
+        },
+        {
+          "input": { "now_day": 250, "session": "m", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 250,
+            "reminders": 0,
+            "due_day": 264
+          }
+        },
+        {
+          "input": { "now_day": 263, "session": "n" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 250,
+            "reminders": 0,
+            "due_day": 264
+          }
+        },
+        {
+          "input": { "now_day": 264, "session": "o", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 3,
+            "practices": 3,
+            "last_success_day": 264,
+            "reminders": 0,
+            "due_day": 278
+          }
+        }
+      ]
+    },
+    {
+      "name": "Global off, feature mute and non-human traffic do not consume progress",
+      "steps": [
+        {
+          "input": { "now_day": 0, "session": "a", "off": true },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "event": "success", "off": true },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "actor": "pipe" },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "event": "success", "actor": "automation" },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "event": "success", "actor": "unknown" },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "muted": ["history.inspect"] },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": {
+            "now_day": 0,
+            "session": "a",
+            "feature": "history.refresh",
+            "muted": ["history.inspect"]
+          },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": {
+            "now_day": 0,
+            "session": "a",
+            "event": "success",
+            "muted": ["history.inspect"]
+          },
+          "expect": {
+            "hint": "none",
+            "state": "unseen",
+            "introductions": 0,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a" },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "feature": "history.refresh" },
+          "expect": {
+            "hint": "none",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 0, "session": "a", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 1,
+            "practices": 1,
+            "last_success_day": 0,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 1, "session": "b", "event": "success", "actor": "pipe" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 1,
+            "practices": 1,
+            "last_success_day": 0,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 1, "session": "b", "event": "success", "actor": "replay" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 1,
+            "practices": 1,
+            "last_success_day": 0,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 1, "session": "b", "feature": "history.refresh", "off": true },
+          "expect": {
+            "hint": "none",
+            "state": "introduced",
+            "introductions": 1,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 1, "session": "b", "feature": "history.refresh" },
+          "expect": {
+            "hint": "introduce",
+            "state": "introduced",
+            "introductions": 2,
+            "practices": 0,
+            "last_success_day": null,
+            "reminders": 0,
+            "due_day": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "Direct use, delayed reminders, and no catch-up burst",
+      "steps": [
+        {
+          "input": { "now_day": 1, "session": "a", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 0,
+            "practices": 1,
+            "last_success_day": 1,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 1, "session": "a", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "practiced",
+            "introductions": 0,
+            "practices": 2,
+            "last_success_day": 1,
+            "reminders": 0,
+            "due_day": null
+          }
+        },
+        {
+          "input": { "now_day": 10, "session": "b", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 24, "session": "c", "off": true },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 25, "session": "d", "muted": ["history.inspect"] },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 26, "session": "e", "event": "success", "actor": "pipe" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 27, "session": "f", "actor": "background" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 0,
+            "due_day": 24
+          }
+        },
+        {
+          "input": { "now_day": 30, "session": "g" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 1,
+            "due_day": 75
+          }
+        },
+        {
+          "input": { "now_day": 74, "session": "h" },
+          "expect": {
+            "hint": "none",
+            "state": "dormant",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 1,
+            "due_day": 75
+          }
+        },
+        {
+          "input": { "now_day": 300, "session": "i" },
+          "expect": {
+            "hint": "remind",
+            "state": "dormant",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 390
+          }
+        },
+        {
+          "input": { "now_day": 300, "session": "j" },
+          "expect": {
+            "hint": "none",
+            "state": "dormant",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 10,
+            "reminders": 2,
+            "due_day": 390
+          }
+        },
+        {
+          "input": { "now_day": 301, "session": "j", "event": "success" },
+          "expect": {
+            "hint": "none",
+            "state": "mastered",
+            "introductions": 0,
+            "practices": 3,
+            "last_success_day": 301,
+            "reminders": 0,
+            "due_day": 315
+          }
+        }
+      ]
+    }
+  ]
+}

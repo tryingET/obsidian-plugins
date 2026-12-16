@@ -1,5 +1,6 @@
 import type {
   ObsidianAppLike,
+  ObsidianLike,
   RawExcalidrawElement,
   SidepanelLeafLike,
 } from "../adapter/excalidraw-types.js"
@@ -23,12 +24,23 @@ import {
   SidepanelDragDropController,
 } from "./sidepanel/dragdrop/dragDropController.js"
 import { SidepanelFocusOwnershipCoordinator } from "./sidepanel/focus/focusOwnershipCoordinator.js"
+import type { DiscoveryId } from "./sidepanel/keyboard/discoveryStore.js"
+import {
+  isNavigationKey,
+  isSpaceShortcutEvent,
+  localShortcut,
+  treeShortcuts,
+} from "./sidepanel/keyboard/featureRegistry.js"
+import { keyboardCopy, keyboardLocale } from "./sidepanel/keyboard/keyboardCopy.js"
+import { keyboardPlatform } from "./sidepanel/keyboard/keyboardLabels.js"
 import {
   type KeyboardShortcutContext,
   type RowSelectionGesture,
   SidepanelKeyboardShortcutController,
 } from "./sidepanel/keyboard/keyboardShortcutController.js"
 import { traceKeyboardEventIfRelevant } from "./sidepanel/keyboard/layerManagerKeyboardEventFlightRecorder.js"
+import { bindingsFor } from "./sidepanel/keyboard/localBindings.js"
+import { discoveryFor } from "./sidepanel/keyboard/shortcutDiscovery.js"
 import {
   SIDEPANEL_ROOT_ID,
   type SidepanelMountHostLike,
@@ -112,6 +124,7 @@ import { SidepanelHostSelectionBridge } from "./sidepanel/selection/hostSelectio
 import {
   describeHostViewContext,
   ensureHostViewContextState,
+  resolveActiveWorkspaceApp,
   type SidepanelHostViewContextDescription,
 } from "./sidepanel/selection/hostViewContext.js"
 import { collectVisibleNodeContext } from "./sidepanel/selection/nodeContext.js"
@@ -141,12 +154,6 @@ import {
 } from "./sidepanel/settings/settingsWriteQueue.js"
 
 type SidepanelTabLike = SidepanelMountTabLike
-
-interface ObsidianLike {
-  Notice?: new (message: string, timeout?: number) => unknown
-  getIcon?: (iconName: string) => HTMLElement | null
-  app?: ObsidianAppLike
-}
 
 interface ReconciledRowMeta {
   readonly branchContext: DragDropBranchContext
@@ -580,14 +587,6 @@ const styleStatusLiveRegion = (region: HTMLElement): void => {
   region.style.border = "0"
 }
 
-const isSpaceLikeKey = (key: string): boolean => {
-  return key === " " || key === "Space" || key === "Spacebar"
-}
-
-const isSpaceShortcutEvent = (event: KeyboardEvent): boolean => {
-  return event.code === "Space" || isSpaceLikeKey(event.key)
-}
-
 const isDocumentReroutableModifierSpaceShortcut = (event: KeyboardEvent): boolean => {
   return (event.ctrlKey || event.metaKey) && !event.altKey && isSpaceShortcutEvent(event)
 }
@@ -600,48 +599,20 @@ const shouldClaimDocumentSpaceLikeEvent = (event: KeyboardEvent): boolean => {
   return (!event.ctrlKey && !event.metaKey) || isDocumentReroutableModifierSpaceShortcut(event)
 }
 
-const resolveDocumentAltMoveDigit = (event: KeyboardEvent): number | null => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return null
-  }
-
-  if (typeof event.code === "string") {
-    const match = /^Digit([0-9])$/.exec(event.code)
-    if (match) {
-      return Number(match[1])
-    }
-  }
-
-  return /^[0-9]$/.test(event.key) ? Number(event.key) : null
-}
-
-const resolveDocumentAltStructuralMoveDirection = (event: KeyboardEvent): "in" | "out" | null => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return null
-  }
-
-  if (event.code === "BracketLeft" || event.key === "[") {
-    return "out"
-  }
-
-  if (event.code === "BracketRight" || event.key === "]") {
-    return "in"
-  }
-
-  return null
-}
-
 const isDocumentReroutableAltMovementShortcut = (event: KeyboardEvent): boolean => {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return false
+  if (!event.altKey) return false
+  // Do not automatically grant document continuation to new tree shortcuts.
+  switch (treeShortcuts(event)[0]?.feature.id) {
+    case "order.forward":
+    case "order.backward":
+    case "move.root":
+    case "move.destination":
+    case "move.in":
+    case "move.out":
+      return true
+    default:
+      return false
   }
-
-  return (
-    event.key === "ArrowDown" ||
-    event.key === "ArrowUp" ||
-    resolveDocumentAltStructuralMoveDirection(event) !== null ||
-    resolveDocumentAltMoveDigit(event) !== null
-  )
 }
 
 const isDocumentRoutingContinuationKey = (event: KeyboardEvent): boolean => {
@@ -656,22 +627,12 @@ const isDocumentRoutingContinuationKey = (event: KeyboardEvent): boolean => {
     return false
   }
 
-  switch (event.key) {
-    case "ArrowDown":
-    case "ArrowUp":
-    case "ArrowLeft":
-    case "ArrowRight":
-    case "Home":
-    case "End":
-    case "PageDown":
-    case "PageUp":
-    case "Enter":
-    case "Delete":
-    case "Backspace":
-      return true
-    default:
-      return false
-  }
+  return (
+    isNavigationKey(event.key) ||
+    event.key === "Enter" ||
+    event.key === "Delete" ||
+    event.key === "Backspace"
+  )
 }
 
 const claimHandledKeyboardEvent = (event: KeyboardEvent): void => {
@@ -785,7 +746,8 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     readonly projection: ReturnType<typeof buildSidepanelQuickMoveDestinationProjection>
   } | null = null
   readonly #rowDomIdPrefix = `lmx-row-${++nextSidepanelRendererInstanceId}`
-  readonly #keyboardHelp = new SidepanelKeyboardHelp(`${this.#rowDomIdPrefix}-help`)
+  readonly #discovery: ReturnType<typeof discoveryFor>
+  readonly #keyboardHelp: SidepanelKeyboardHelp
 
   readonly #contentKeydownHandler = (event: KeyboardEvent): void => {
     if (this.#keyboardHelp.ownsTarget(event.target)) return
@@ -950,6 +912,17 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     private readonly lifecycle?: SidepanelLifecycleCallbacks,
   ) {
     this.#host = host
+    const app = resolveActiveWorkspaceApp(host) ?? undefined
+    const bindings = bindingsFor(app)
+    this.#discovery = discoveryFor(app)
+    this.#keyboardHelp = new SidepanelKeyboardHelp(
+      `${this.#rowDomIdPrefix}-help`,
+      keyboardCopy(keyboardLocale(host.obsidian)),
+      keyboardPlatform(host.obsidian),
+      (query) => this.#keyboardController.inspectShortcut(query),
+      { policy: this.#discovery, available: (id) => this.canTeachShortcut(id) },
+      bindings,
+    )
     this.#followCanvasController = new SidepanelFollowCanvasController({
       isAuthorizedForTarget: (target) => {
         if (
@@ -1122,6 +1095,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     })
 
     this.#keyboardController = new SidepanelKeyboardShortcutController({
+      bindings,
       getKeyboardContext: () => this.#keyboardContext,
       resolveKeyboardContext: (context) => this.resolveKeyboardContext(context),
       getFocusedNodeId: () => this.#focusedNodeId,
@@ -1178,15 +1152,9 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
       focusSelectionInDrawing: async (context) => {
         await this.focusSelectionInDrawing(context.actions, context.selection)
       },
-      toggleSelectionPreview: () => {
-        this.toggleSelectionPreview()
-      },
-      toggleBoardLocator: () => {
-        this.toggleBoardLocator()
-      },
-      toggleFollowOnCanvas: () => {
-        this.toggleFollowOnCanvas()
-      },
+      toggleSelectionPreview: (event) => this.toggleSelectionPreview(event),
+      toggleBoardLocator: (event) => this.toggleBoardLocator(event),
+      toggleFollowOnCanvas: (event) => this.toggleFollowOnCanvas(event),
       revealSelectionInTree: () => {
         this.revealSelectionInTreeOnDemand()
       },
@@ -2245,7 +2213,21 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     )
   }
 
-  private toggleFollowOnCanvas(): void {
+  private canTeachShortcut(id: DiscoveryId): boolean {
+    if (
+      this.#lastRenderedSceneBinding?.state !== "live" ||
+      !this.#renderedRowPreviewStateByNodeId.size
+    )
+      return false
+    if (id === "preview.locator") return this.#selectionPreview.locatorVisible
+    const button =
+      id === "preview.selection"
+        ? this.#mountedToolbar?.previewToggleButton
+        : this.#mountedToolbar?.followCanvasToggleButton
+    return !!button && !button.disabled
+  }
+
+  private toggleFollowOnCanvas(event?: KeyboardEvent): void {
     if (!this.canFollowOnCanvas(this.#latestModel?.actions)) {
       this.notify("Follow on canvas is unavailable in this Excalidraw version.")
       return
@@ -2259,12 +2241,21 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     if (enabled && this.#focusedNodeId) {
       this.scheduleFollowForNodeId(this.#focusedNodeId)
     }
+    if (event?.isTrusted && !event.repeat) this.#discovery.confirmed("canvas.follow")
   }
 
-  private toggleBoardLocator(): void {
+  private toggleBoardLocator(event: KeyboardEvent): void {
+    const visible = this.#selectionPreview.locatorVisible
     const enabled = this.#selectionPreview.toggleLocator()
     this.announceStatus(enabled ? "Board locator shown." : "Board locator hidden.")
     this.refreshSelectionPreviewFromLatestState()
+    if (
+      event.isTrusted &&
+      !event.repeat &&
+      this.#lastRenderedSceneBinding?.state === "live" &&
+      visible !== this.#selectionPreview.locatorVisible
+    )
+      this.#discovery.confirmed("preview.locator")
   }
 
   private scheduleFollowForNodeId(nodeId: string | null): void {
@@ -2398,7 +2389,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     )
   }
 
-  private toggleSelectionPreview(): void {
+  private toggleSelectionPreview(event?: KeyboardEvent): void {
     if (!this.canPreviewSelection(this.#latestModel?.actions)) {
       this.notify("Selection preview is unavailable in this Excalidraw version.")
       return
@@ -2407,6 +2398,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
     this.#mountedToolbar?.previewToggleButton?.setAttribute?.("aria-pressed", String(enabled))
     this.announceStatus(enabled ? "Selection preview shown." : "Selection preview hidden.")
     this.refreshSelectionPreviewFromLatestState()
+    if (event?.isTrusted && !event.repeat) this.#discovery.confirmed("preview.selection")
   }
 
   private syncSelectionPreviewPayload(input: {
@@ -3201,7 +3193,7 @@ class ExcalidrawSidepanelRenderer implements LayerManagerRenderer {
           return
         }
 
-        if (event.key === "Escape") {
+        if (localShortcut("filter", event.key) === "filter.clear") {
           event.preventDefault()
           event.stopPropagation()
           this.clearRowFilterAndFocusRows()

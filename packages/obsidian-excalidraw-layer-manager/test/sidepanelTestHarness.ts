@@ -101,6 +101,32 @@ const parseBoxShorthand = (
   return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 0]
 }
 
+// Opt in only for tests presenting a plain-text note. FakeDocument has no layout engine.
+export function stubHintPresentation(slot: FakeDomElement) {
+  const doc = slot.ownerDocument
+  const bounds = slot.getBoundingClientRect()
+  const range = {
+    selectNodeContents: vi.fn(),
+    getClientRects: vi.fn(() => [bounds]),
+  }
+  Object.assign(doc.defaultView, {
+    innerWidth: 460,
+    innerHeight: 700,
+    visualViewport: { offsetTop: 0, offsetLeft: 0, width: 460, height: 700 },
+  })
+  Object.assign(doc, {
+    hidden: false,
+    createRange: () => range,
+    elementFromPoint: () => slot,
+  })
+  Object.assign(slot, {
+    isConnected: true,
+    checkVisibility: () => true,
+    getRootNode: () => slot.ownerDocument,
+  })
+  return range
+}
+
 export class FakeDocument {
   activeElement: FakeDomElement | null = null
   /** Simulate browser focus-scroll for regression tests when preventScroll is missing. */

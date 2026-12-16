@@ -290,6 +290,92 @@ describe("sidepanel focus + keyboard integration", () => {
     expect(staleEvent.propagationStopped).toBe(false)
   })
 
+  it("routes edited letters only on tree keydown and keeps Escape and reset available", () => {
+    const sidepanelTab = makeSidepanelTab(fakeDocument, null)
+    const { actions } = makeUiActions()
+    const renderer = createExcalidrawSidepanelRenderer({
+      sidepanelTab: sidepanelTab.tab,
+      getScriptSettings: () => ({}),
+    })
+    if (!renderer) throw Error("Missing renderer")
+    renderer.render({
+      tree: [makeElementNode("A")],
+      selectedIds: new Set(),
+      sceneVersion: 30,
+      actions,
+    })
+    const root = getContentRoot(sidepanelTab.contentEl)
+    const help = findButtonByTitle(root, "Keyboard shortcuts")
+    const input = flattenElements(root).find((el) => el.placeholder === "Search layer rows")
+    if (!help || !input) throw Error("Missing filter or help")
+    const listeners = fakeDocument.getListenerCount("keydown")
+    help.click()
+    const panel = flattenElements(root).find((el) => el.id === help.getAttribute("aria-controls"))
+    if (!panel) throw Error("Missing keyboard help")
+    const edit = (id: string, key: string) => {
+      const select = flattenElements(panel).find((el) => el.id === `${panel.id}-edit-${id}`)
+      if (!select?.parentElement) throw Error(`Missing editor for ${id}`)
+      select.value = key
+      const apply = findButtonByExactText(select.parentElement, "Apply")
+      if (!apply) throw Error("Missing apply button")
+      apply.click()
+      return select
+    }
+    const select = edit("filter.focus", "y")
+    edit("tree.reveal", "q")
+    expect(fakeDocument.getListenerCount("keydown")).toBe(listeners)
+    const typing = new FakeDomEvent("keydown", { key: "y" })
+    typing.target = select as unknown as EventTarget
+    panel.dispatchEvent(typing)
+    expect(typing.propagationStopped).toBe(true)
+    expect(typing.defaultPrevented).toBe(false)
+    dispatchKeydown(panel, "Escape", { eventTarget: select })
+    expect(fakeDocument.activeElement).toBe(help)
+    expect(panel.style["display"]).toBe("none")
+
+    root.focus()
+    root.dispatchEvent(new FakeDomEvent("focusin"))
+    for (const key of ["q", "y"]) {
+      const outside = new FakeDomEvent("keydown", { key })
+      outside.target = root as unknown as EventTarget
+      fakeDocument.dispatchEvent(outside)
+      expect(outside.defaultPrevented).toBe(false)
+      expect(outside.propagationStopped).toBe(false)
+    }
+    const tree = (
+      key: string,
+      init: ConstructorParameters<typeof FakeDomEvent>[1] = {},
+      target = root,
+    ) => {
+      const event = new FakeDomEvent("keydown", { key, ...init })
+      event.target = target as unknown as EventTarget
+      root.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(tree("/")).toBe(false)
+    expect(tree("s")).toBe(false)
+    expect(tree("y", { isComposing: true })).toBe(false)
+    expect(tree("y", { keyCode: 229 })).toBe(false)
+    expect(tree("y", { ctrlKey: true })).toBe(false)
+    expect(tree("y", { shiftKey: true })).toBe(false)
+    expect(tree("q", {}, input)).toBe(false)
+    expect(fakeDocument.activeElement).not.toBe(input)
+    expect(tree("q")).toBe(true)
+    expect(tree("y", { code: "KeyZ" })).toBe(true)
+    expect(fakeDocument.activeElement).toBe(input)
+
+    help.click()
+    findButtonByExactText(panel, "Reset both tree shortcuts")?.click()
+    help.click()
+    root.focus()
+    expect(tree("y")).toBe(false)
+    expect(tree("q")).toBe(false)
+    expect(tree("s")).toBe(true)
+    expect(tree("/")).toBe(true)
+    expect(fakeDocument.activeElement).toBe(input)
+    renderer.dispose?.()
+  })
+
   it("shows Alt-number group hints and runs the numbered destination without mouse input", async () => {
     const sidepanelTab = makeSidepanelTab(fakeDocument, null)
     const { actions, commandSpies } = makeUiActions()

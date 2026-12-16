@@ -101,11 +101,20 @@ export interface WorkspaceLike {
 }
 
 export interface ObsidianAppLike {
+  loadLocalStorage?: (key: string) => unknown
+  saveLocalStorage?: (key: string, value: unknown) => void
   metadataCache?: MetadataCacheLike
   workspace?: WorkspaceLike
 }
 
 export interface ObsidianLike {
+  getLanguage?: () => string
+  Platform?: {
+    readonly isMacOS?: boolean
+    readonly isIosApp?: boolean
+    readonly isWin?: boolean
+    readonly isLinux?: boolean
+  }
   Notice?: new (message: string, timeout?: number) => unknown
   getIcon?: (iconName: string) => HTMLElement | null
   app?: ObsidianAppLike

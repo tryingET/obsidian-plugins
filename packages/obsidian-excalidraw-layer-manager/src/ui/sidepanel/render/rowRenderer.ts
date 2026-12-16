@@ -1,5 +1,6 @@
 import type { LayerNode } from "../../../model/tree.js"
 import type { LayerManagerUiActions } from "../../renderer.js"
+import { localShortcut } from "../keyboard/featureRegistry.js"
 import type { SidepanelFilterMatchKind, SidepanelRowVisualState } from "./rowModel.js"
 import {
   buildSidepanelRowDescriptors,
@@ -421,14 +422,15 @@ const appendLabelOrRenameInput = (
         return
       }
 
-      if (event.key === "Enter") {
+      const shortcut = localShortcut("rename", event.key)
+      if (shortcut === "rename.confirm") {
         event.preventDefault()
         event.stopPropagation()
         input.onInlineRenameCommit(input.node.id)
         return
       }
 
-      if (event.key === "Escape") {
+      if (shortcut === "rename.cancel") {
         event.preventDefault()
         event.stopPropagation()
         input.onInlineRenameCancel()
